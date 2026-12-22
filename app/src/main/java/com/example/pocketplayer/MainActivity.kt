@@ -20,9 +20,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -32,14 +33,19 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -54,6 +60,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -63,20 +70,27 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.PlaylistPlay
+import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
@@ -84,6 +98,8 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -101,6 +117,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -112,10 +129,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -125,12 +144,14 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
 
-private data class Track(
+private data class AudioTrack(
     val id: Long,
     val title: String,
     val artist: String,
@@ -140,10 +161,20 @@ private data class Track(
     val liked: Boolean = false
 )
 
+private data class QueueEntry(
+    val uid: Long,
+    val track: AudioTrack
+)
+
+private val IosSpring = spring<Float>(dampingRatio = 0.88f, stiffness = 300f)
+private val IosSpringDp = spring<Dp>(dampingRatio = 0.86f, stiffness = 320f)
+private val IosSpringOffset = spring<IntOffset>(dampingRatio = 0.88f, stiffness = 280f)
+
 private val AccentSky = Color(0xFF7DD3FC)
 private val GlowBlue = Color(0xFF38BDF8)
 private val GlowViolet = Color(0xFFA78BFA)
 private val FrostedSurface = Color(0xE0111116)
+private val SheetSurface = Color(0xEE101016)
 private val GlassCardShape = RoundedCornerShape(22.dp)
 private val PillShape = CircleShape
 
@@ -196,8 +227,11 @@ private fun Modifier.glassCard(
         shape = shape
     )
 
-private fun Modifier.frostedGlass(shape: Shape = GlassCardShape): Modifier = clip(shape)
-    .background(FrostedSurface)
+private fun Modifier.frostedGlass(
+    shape: Shape = GlassCardShape,
+    baseColor: Color = FrostedSurface
+): Modifier = clip(shape)
+    .background(baseColor)
     .background(
         Brush.linearGradient(
             listOf(
@@ -208,20 +242,26 @@ private fun Modifier.frostedGlass(shape: Shape = GlassCardShape): Modifier = cli
     )
     .border(1.dp, Color.White.copy(alpha = 0.15f), shape)
 
-private fun Modifier.pressScale(targetScale: Float = 0.94f): Modifier = composed {
+private fun Modifier.pressScale(
+    targetScale: Float = 0.92f,
+    targetAlpha: Float = 0.82f
+): Modifier = composed {
     var pressed by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
         targetValue = if (pressed) targetScale else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
+        animationSpec = IosSpring,
         label = "pressScale"
+    )
+    val alpha by animateFloatAsState(
+        targetValue = if (pressed) targetAlpha else 1f,
+        animationSpec = IosSpring,
+        label = "pressAlpha"
     )
     this
         .graphicsLayer {
             scaleX = scale
             scaleY = scale
+            this.alpha = alpha
         }
         .pointerInput(Unit) {
             awaitEachGesture {
@@ -265,57 +305,211 @@ private fun PocketApp(player: ExoPlayer) {
         Manifest.permission.READ_EXTERNAL_STORAGE
     }
 
-    var tracks by remember { mutableStateOf(emptyList<Track>()) }
+    var tracks by remember { mutableStateOf(emptyList<AudioTrack>()) }
+    var queue by remember { mutableStateOf(emptyList<QueueEntry>()) }
+    var currentQueueIndex by remember { mutableIntStateOf(-1) }
+    var nextQueueUid by remember { mutableLongStateOf(1L) }
+
     var tab by remember { mutableIntStateOf(0) }
-    var currentTrackId by remember { mutableStateOf<Long?>(null) }
     var fullPlayerOpen by remember { mutableStateOf(false) }
+    var queueSheetOpen by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
-    var isPlaying by remember { mutableStateOf(false) }
-    var shuffleEnabled by remember { mutableStateOf(false) }
-    var repeatOne by remember { mutableStateOf(false) }
+    var isPlaying by remember { mutableStateOf(player.isPlaying) }
+    var shuffleEnabled by remember { mutableStateOf(player.shuffleModeEnabled) }
+    var repeatMode by remember { mutableIntStateOf(player.repeatMode) }
     var positionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
+    var toastMessage by remember { mutableStateOf<String?>(null) }
 
-    val currentTrack = remember(tracks, currentTrackId) {
-        tracks.firstOrNull { it.id == currentTrackId }
+    fun createMediaItem(track: AudioTrack): MediaItem {
+        val uid = nextQueueUid++
+        val entry = QueueEntry(uid = uid, track = track)
+        return MediaItem.Builder()
+            .setUri(track.uri)
+            .setMediaId("${track.id}:$uid")
+            .setTag(entry)
+            .build()
     }
 
-    fun playTrack(track: Track) {
-        if (currentTrackId == track.id) {
+    fun syncQueueFromPlayer() {
+        val count = player.mediaItemCount
+        if (count <= 0) {
+            queue = emptyList()
+            currentQueueIndex = -1
+            fullPlayerOpen = false
+            return
+        }
+        val entries = (0 until count).mapNotNull { idx ->
+            val item = player.getMediaItemAt(idx)
+            val tagged = item.localConfiguration?.tag as? QueueEntry
+            if (tagged != null) {
+                val syncedTrack = tracks.firstOrNull { it.id == tagged.track.id } ?: tagged.track
+                tagged.copy(track = syncedTrack)
+            } else {
+                val uri = item.localConfiguration?.uri
+                val fallback = tracks.firstOrNull { it.uri == uri }
+                fallback?.let { QueueEntry(uid = -(idx + 1L), track = it) }
+            }
+        }
+        queue = entries
+        val rawIndex = player.currentMediaItemIndex
+        currentQueueIndex = if (rawIndex in entries.indices) rawIndex else -1
+        positionMs = player.currentPosition.coerceAtLeast(0L)
+        val d = player.duration
+        if (d > 0L) durationMs = d
+    }
+
+    val currentQueueEntry = queue.getOrNull(currentQueueIndex)
+    val currentTrack = currentQueueEntry?.track?.let { qTrack ->
+        tracks.firstOrNull { it.id == qTrack.id } ?: qTrack
+    }
+    val currentTrackId = currentTrack?.id
+
+    fun showFeedback(msg: String) {
+        toastMessage = msg
+    }
+
+    LaunchedEffect(toastMessage) {
+        if (toastMessage != null) {
+            delay(1800L)
+            toastMessage = null
+        }
+    }
+
+    fun playFromList(sourceList: List<AudioTrack>, startTrack: AudioTrack) {
+        if (sourceList.isEmpty()) return
+        val startIndex = sourceList.indexOfFirst { it.id == startTrack.id }.coerceAtLeast(0)
+        if (currentTrack?.id == startTrack.id && queue.size == sourceList.size &&
+            queue.map { it.track.id } == sourceList.map { it.id } &&
+            currentQueueIndex == startIndex
+        ) {
             if (player.isPlaying) {
                 player.pause()
             } else {
                 if (player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED) {
-                    player.setMediaItem(MediaItem.fromUri(track.uri))
                     player.prepare()
                 }
                 player.play()
             }
             return
         }
-        currentTrackId = track.id
+        val mediaItems = sourceList.map { createMediaItem(it) }
         positionMs = 0L
-        durationMs = track.durationMs
-        player.setMediaItem(MediaItem.fromUri(track.uri))
+        durationMs = startTrack.durationMs
+        player.setMediaItems(mediaItems, startIndex, 0L)
         player.prepare()
         player.play()
+        syncQueueFromPlayer()
     }
 
-    fun stepTrack(delta: Int) {
-        if (tracks.isEmpty()) return
-        val curIdx = tracks.indexOfFirst { it.id == currentTrackId }
-        val nextTrack = if (shuffleEnabled && tracks.size > 1) {
-            tracks.filter { it.id != currentTrackId }.random()
-        } else if (curIdx == -1) {
-            tracks.first()
+    fun togglePlayPause() {
+        if (player.mediaItemCount == 0) return
+        if (player.isPlaying) {
+            player.pause()
         } else {
-            val nextIdx = (curIdx + delta + tracks.size) % tracks.size
-            tracks[nextIdx]
+            if (player.playbackState == Player.STATE_IDLE) {
+                player.prepare()
+            } else if (player.playbackState == Player.STATE_ENDED) {
+                player.seekToDefaultPosition(0)
+            }
+            player.play()
         }
-        playTrack(nextTrack)
     }
 
-    fun toggleLike(track: Track) {
+    fun playNextFromQueue(track: AudioTrack) {
+        if (player.mediaItemCount == 0) {
+            playFromList(listOf(track), track)
+            showFeedback("Playing ${track.title}")
+            return
+        }
+        val insertIndex = (currentQueueIndex + 1).coerceIn(0, player.mediaItemCount)
+        player.addMediaItem(insertIndex, createMediaItem(track))
+        syncQueueFromPlayer()
+        showFeedback("Playing next: ${track.title}")
+    }
+
+    fun addToQueueEnd(track: AudioTrack) {
+        if (player.mediaItemCount == 0) {
+            playFromList(listOf(track), track)
+            showFeedback("Playing ${track.title}")
+            return
+        }
+        player.addMediaItem(createMediaItem(track))
+        syncQueueFromPlayer()
+        showFeedback("Added to queue: ${track.title}")
+    }
+
+    fun jumpToQueueIndex(index: Int) {
+        if (index !in 0 until player.mediaItemCount) return
+        player.seekToDefaultPosition(index)
+        if (player.playbackState == Player.STATE_IDLE) {
+            player.prepare()
+        }
+        player.play()
+        syncQueueFromPlayer()
+    }
+
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        val count = player.mediaItemCount
+        if (fromIndex !in 0 until count || toIndex !in 0 until count || fromIndex == toIndex) return
+        player.moveMediaItem(fromIndex, toIndex)
+        syncQueueFromPlayer()
+    }
+
+    fun removeQueueItem(index: Int) {
+        val count = player.mediaItemCount
+        if (index !in 0 until count) return
+        if (count == 1) {
+            player.stop()
+            player.clearMediaItems()
+            syncQueueFromPlayer()
+            queueSheetOpen = false
+            return
+        }
+        val removingCurrent = index == currentQueueIndex
+        player.removeMediaItem(index)
+        if (removingCurrent && player.mediaItemCount > 0 && player.playbackState == Player.STATE_ENDED) {
+            player.seekToDefaultPosition(0)
+        }
+        syncQueueFromPlayer()
+    }
+
+    fun clearUpNext() {
+        val count = player.mediaItemCount
+        if (currentQueueIndex in 0 until count - 1) {
+            player.removeMediaItems(currentQueueIndex + 1, count)
+            syncQueueFromPlayer()
+            showFeedback("Cleared Up Next")
+        }
+    }
+
+    fun toggleShuffle() {
+        player.shuffleModeEnabled = !player.shuffleModeEnabled
+    }
+
+    fun cycleRepeatMode() {
+        player.repeatMode = when (player.repeatMode) {
+            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
+        }
+    }
+
+    fun skipNext() {
+        if (player.hasNextMediaItem()) {
+            player.seekToNextMediaItem()
+        }
+    }
+
+    fun skipPrevious() {
+        if (player.hasPreviousMediaItem()) {
+            player.seekToPreviousMediaItem()
+        } else if (player.mediaItemCount > 0) {
+            player.seekTo(0L)
+        }
+    }
+
+    fun toggleLike(track: AudioTrack) {
         tracks = tracks.map { if (it.id == track.id) it.copy(liked = !it.liked) else it }
     }
 
@@ -325,26 +519,36 @@ private fun PocketApp(player: ExoPlayer) {
                 isPlaying = playing
             }
 
+            override fun onShuffleModeEnabledChanged(enabled: Boolean) {
+                shuffleEnabled = enabled
+            }
+
+            override fun onRepeatModeChanged(mode: Int) {
+                repeatMode = mode
+            }
+
+            override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                syncQueueFromPlayer()
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                syncQueueFromPlayer()
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
                     val d = player.duration
                     if (d > 0L) durationMs = d
-                } else if (playbackState == Player.STATE_ENDED) {
-                    if (repeatOne) {
-                        player.seekTo(0L)
-                        player.play()
-                    } else {
-                        stepTrack(1)
-                    }
                 }
             }
         }
         player.addListener(listener)
+        syncQueueFromPlayer()
         onDispose { player.removeListener(listener) }
     }
 
-    LaunchedEffect(currentTrackId, isPlaying) {
-        while (currentTrackId != null) {
+    LaunchedEffect(currentQueueIndex, queue.size, isPlaying) {
+        while (currentQueueIndex >= 0 && queue.isNotEmpty()) {
             positionMs = player.currentPosition.coerceAtLeast(0L)
             val d = player.duration
             if (d > 0L) durationMs = d
@@ -361,10 +565,13 @@ private fun PocketApp(player: ExoPlayer) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { pickedUri ->
             val picked = readPickedTrack(context, pickedUri)
-            if (tracks.none { it.uri == pickedUri }) {
-                tracks = listOf(picked) + tracks
+            val updatedList = if (tracks.none { it.uri == pickedUri }) {
+                listOf(picked) + tracks
+            } else {
+                tracks
             }
-            playTrack(picked)
+            tracks = updatedList
+            playFromList(updatedList, picked)
         }
     }
 
@@ -385,8 +592,12 @@ private fun PocketApp(player: ExoPlayer) {
     val navInsetBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val listBottomPadding = navInsetBottom + if (currentTrack != null) 192.dp else 112.dp
 
-    BackHandler(enabled = fullPlayerOpen) {
-        fullPlayerOpen = false
+    BackHandler(enabled = queueSheetOpen || fullPlayerOpen) {
+        if (queueSheetOpen) {
+            queueSheetOpen = false
+        } else if (fullPlayerOpen) {
+            fullPlayerOpen = false
+        }
     }
 
     MaterialTheme(
@@ -443,8 +654,8 @@ private fun PocketApp(player: ExoPlayer) {
                     targetState = tab,
                     modifier = Modifier.weight(1f),
                     transitionSpec = {
-                        (fadeIn(tween(220)) + slideInVertically(tween(240)) { it / 16 })
-                            .togetherWith(fadeOut(tween(140)))
+                        (fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 18 })
+                            .togetherWith(fadeOut(tween(110)))
                     },
                     label = "tabTransition"
                 ) { currentTab ->
@@ -456,8 +667,10 @@ private fun PocketApp(player: ExoPlayer) {
                             bottomPadding = listBottomPadding,
                             onScan = ::scanNow,
                             onPick = { picker.launch(arrayOf("audio/*")) },
-                            onPlay = ::playTrack,
-                            onToggleLike = ::toggleLike
+                            onPlay = { playFromList(tracks, it) },
+                            onToggleLike = ::toggleLike,
+                            onPlayNext = ::playNextFromQueue,
+                            onAddToQueue = ::addToQueueEnd
                         )
 
                         1 -> LibraryTab(
@@ -465,22 +678,29 @@ private fun PocketApp(player: ExoPlayer) {
                             currentTrackId = currentTrackId,
                             isPlaying = isPlaying,
                             bottomPadding = listBottomPadding,
-                            onPlay = ::playTrack,
-                            onToggleLike = ::toggleLike
+                            onPlay = { visibleList, track -> playFromList(visibleList, track) },
+                            onToggleLike = ::toggleLike,
+                            onPlayNext = ::playNextFromQueue,
+                            onAddToQueue = ::addToQueueEnd
                         )
 
-                        else -> SearchTab(
-                            query = query,
-                            setQuery = { query = it },
-                            tracks = tracks.filter {
+                        else -> {
+                            val filtered = tracks.filter {
                                 "${it.title} ${it.artist} ${it.format}".contains(query, ignoreCase = true)
-                            },
-                            currentTrackId = currentTrackId,
-                            isPlaying = isPlaying,
-                            bottomPadding = listBottomPadding,
-                            onPlay = ::playTrack,
-                            onToggleLike = ::toggleLike
-                        )
+                            }
+                            SearchTab(
+                                query = query,
+                                setQuery = { query = it },
+                                tracks = filtered,
+                                currentTrackId = currentTrackId,
+                                isPlaying = isPlaying,
+                                bottomPadding = listBottomPadding,
+                                onPlay = { playFromList(filtered, it) },
+                                onToggleLike = ::toggleLike,
+                                onPlayNext = ::playNextFromQueue,
+                                onAddToQueue = ::addToQueueEnd
+                            )
+                        }
                     }
                 }
             }
@@ -496,17 +716,11 @@ private fun PocketApp(player: ExoPlayer) {
                 AnimatedVisibility(
                     visible = currentTrack != null && !fullPlayerOpen,
                     enter = slideInVertically(
-                        animationSpec = spring<IntOffset>(
-                            dampingRatio = Spring.DampingRatioLowBouncy,
-                            stiffness = Spring.StiffnessMediumLow
-                        ),
+                        animationSpec = IosSpringOffset,
                         initialOffsetY = { it }
                     ) + fadeIn(tween(200)),
                     exit = slideOutVertically(
-                        animationSpec = spring<IntOffset>(
-                            dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMedium
-                        ),
+                        animationSpec = IosSpringOffset,
                         targetOffsetY = { it }
                     ) + fadeOut(tween(150))
                 ) {
@@ -518,8 +732,9 @@ private fun PocketApp(player: ExoPlayer) {
                             isPlaying = isPlaying,
                             progress = progress,
                             onOpen = { fullPlayerOpen = true },
-                            onTogglePlay = { playTrack(track) },
-                            onNext = { stepTrack(1) }
+                            onOpenQueue = { queueSheetOpen = true },
+                            onTogglePlay = ::togglePlayPause,
+                            onNext = ::skipNext
                         )
                     }
                 }
@@ -530,23 +745,10 @@ private fun PocketApp(player: ExoPlayer) {
                 )
             }
 
-            AnimatedVisibility(
+            FullPlayerPresentation(
                 visible = fullPlayerOpen && currentTrack != null,
-                enter = slideInVertically(
-                    animationSpec = spring<IntOffset>(
-                        dampingRatio = Spring.DampingRatioLowBouncy,
-                        stiffness = Spring.StiffnessMediumLow
-                    ),
-                    initialOffsetY = { it }
-                ) + fadeIn(tween(220)),
-                exit = slideOutVertically(
-                    animationSpec = spring<IntOffset>(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMedium
-                    ),
-                    targetOffsetY = { it }
-                ) + fadeOut(tween(180))
-            ) {
+                onDismiss = { fullPlayerOpen = false }
+            ) { onDragHandleModifier ->
                 currentTrack?.let { track ->
                     FullPlayerOverlay(
                         track = track,
@@ -554,21 +756,141 @@ private fun PocketApp(player: ExoPlayer) {
                         positionMs = positionMs,
                         durationMs = durationMs.takeIf { it > 0L } ?: track.durationMs,
                         shuffleEnabled = shuffleEnabled,
-                        repeatOne = repeatOne,
+                        repeatMode = repeatMode,
+                        queueCount = queue.size,
+                        dragHandleModifier = onDragHandleModifier,
                         onClose = { fullPlayerOpen = false },
-                        onTogglePlay = { playTrack(track) },
-                        onPrevious = { stepTrack(-1) },
-                        onNext = { stepTrack(1) },
+                        onOpenQueue = { queueSheetOpen = true },
+                        onTogglePlay = ::togglePlayPause,
+                        onPrevious = ::skipPrevious,
+                        onNext = ::skipNext,
                         onSeek = { targetMs ->
                             player.seekTo(targetMs)
                             positionMs = targetMs
                         },
-                        onToggleShuffle = { shuffleEnabled = !shuffleEnabled },
-                        onToggleRepeat = { repeatOne = !repeatOne },
+                        onToggleShuffle = ::toggleShuffle,
+                        onToggleRepeat = ::cycleRepeatMode,
                         onToggleLike = { toggleLike(track) }
                     )
                 }
             }
+
+            QueueSheetOverlay(
+                visible = queueSheetOpen,
+                queue = queue,
+                currentQueueIndex = currentQueueIndex,
+                isPlaying = isPlaying,
+                tracks = tracks,
+                onClose = { queueSheetOpen = false },
+                onSelectIndex = ::jumpToQueueIndex,
+                onMoveItem = ::moveQueueItem,
+                onRemoveItem = ::removeQueueItem,
+                onClearUpNext = ::clearUpNext
+            )
+
+            AnimatedVisibility(
+                visible = toastMessage != null,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 68.dp),
+                enter = slideInVertically(IosSpringOffset) { -it } + fadeIn(tween(180)),
+                exit = slideOutVertically(IosSpringOffset) { -it } + fadeOut(tween(150))
+            ) {
+                toastMessage?.let { msg ->
+                    Box(
+                        modifier = Modifier
+                            .frostedGlass(PillShape)
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = msg,
+                            color = AccentSky,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FullPlayerPresentation(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    content: @Composable (dragHandleModifier: Modifier) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val dismissThresholdPx = remember(density) { with(density) { 140.dp.toPx() } }
+    val dragOffsetY = remember { Animatable(0f) }
+
+    LaunchedEffect(visible) {
+        if (!visible) {
+            dragOffsetY.snapTo(0f)
+        }
+    }
+
+    val backdropAlpha by animateFloatAsState(
+        targetValue = if (visible) {
+            val dragProgress = (dragOffsetY.value / dismissThresholdPx).coerceIn(0f, 1f)
+            0.78f * (1f - dragProgress * 0.55f)
+        } else {
+            0f
+        },
+        animationSpec = IosSpring,
+        label = "fullPlayerBackdrop"
+    )
+
+    if (visible || backdropAlpha > 0.01f) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = backdropAlpha))
+        )
+    }
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = slideInVertically(
+            animationSpec = IosSpringOffset,
+            initialOffsetY = { it }
+        ) + fadeIn(tween(220)),
+        exit = slideOutVertically(
+            animationSpec = IosSpringOffset,
+            targetOffsetY = { it }
+        ) + fadeOut(tween(180))
+    ) {
+        val dragModifier = Modifier.draggable(
+            orientation = Orientation.Vertical,
+            state = rememberDraggableState { delta ->
+                val current = dragOffsetY.value
+                val resistance = if (current + delta < 0f) 0.25f else 0.92f
+                val next = (current + delta * resistance).coerceAtLeast(-48f)
+                scope.launch { dragOffsetY.snapTo(next) }
+            },
+            onDragStopped = { velocity ->
+                if (dragOffsetY.value > dismissThresholdPx || velocity > 950f) {
+                    onDismiss()
+                } else {
+                    scope.launch { dragOffsetY.animateTo(0f, IosSpring) }
+                }
+            }
+        )
+
+        val cornerDp = ((dragOffsetY.value / dismissThresholdPx).coerceIn(0f, 1f) * 28f).dp
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { translationY = dragOffsetY.value }
+                .clip(RoundedCornerShape(topStart = cornerDp, topEnd = cornerDp))
+        ) {
+            content(dragModifier)
         }
     }
 }
@@ -647,13 +969,13 @@ private fun TopHeader(
 @Composable
 private fun GlassPillButton(
     label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     accent: Boolean,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
-            .pressScale(0.94f)
+            .pressScale()
             .clip(PillShape)
             .background(
                 if (accent) AccentSky.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.08f)
@@ -685,14 +1007,16 @@ private fun GlassPillButton(
 
 @Composable
 private fun HomeTab(
-    tracks: List<Track>,
+    tracks: List<AudioTrack>,
     currentTrackId: Long?,
     isPlaying: Boolean,
     bottomPadding: Dp,
     onScan: () -> Unit,
     onPick: () -> Unit,
-    onPlay: (Track) -> Unit,
-    onToggleLike: (Track) -> Unit
+    onPlay: (AudioTrack) -> Unit,
+    onToggleLike: (AudioTrack) -> Unit,
+    onPlayNext: (AudioTrack) -> Unit,
+    onAddToQueue: (AudioTrack) -> Unit
 ) {
     if (tracks.isEmpty()) {
         EmptyStateCard(
@@ -763,7 +1087,9 @@ private fun HomeTab(
                 isActive = isActive,
                 isPlaying = isActive && isPlaying,
                 onPlay = { onPlay(track) },
-                onToggleLike = { onToggleLike(track) }
+                onToggleLike = { onToggleLike(track) },
+                onPlayNext = { onPlayNext(track) },
+                onAddToQueue = { onAddToQueue(track) }
             )
         }
     }
@@ -771,7 +1097,7 @@ private fun HomeTab(
 
 @Composable
 private fun QuickPickTile(
-    track: Track,
+    track: AudioTrack,
     isActive: Boolean,
     isPlaying: Boolean,
     modifier: Modifier = Modifier,
@@ -779,7 +1105,7 @@ private fun QuickPickTile(
 ) {
     Column(
         modifier = modifier
-            .pressScale(0.94f)
+            .pressScale()
             .glassCard(shape = RoundedCornerShape(18.dp), active = isActive)
             .clickable(onClick = onClick)
             .padding(10.dp),
@@ -821,12 +1147,14 @@ private fun QuickPickTile(
 
 @Composable
 private fun LibraryTab(
-    tracks: List<Track>,
+    tracks: List<AudioTrack>,
     currentTrackId: Long?,
     isPlaying: Boolean,
     bottomPadding: Dp,
-    onPlay: (Track) -> Unit,
-    onToggleLike: (Track) -> Unit
+    onPlay: (List<AudioTrack>, AudioTrack) -> Unit,
+    onToggleLike: (AudioTrack) -> Unit,
+    onPlayNext: (AudioTrack) -> Unit,
+    onAddToQueue: (AudioTrack) -> Unit
 ) {
     var likedOnly by remember { mutableStateOf(false) }
     val displayed = if (likedOnly) tracks.filter { it.liked } else tracks
@@ -864,8 +1192,10 @@ private fun LibraryTab(
                         track = track,
                         isActive = isActive,
                         isPlaying = isActive && isPlaying,
-                        onPlay = { onPlay(track) },
-                        onToggleLike = { onToggleLike(track) }
+                        onPlay = { onPlay(displayed, track) },
+                        onToggleLike = { onToggleLike(track) },
+                        onPlayNext = { onPlayNext(track) },
+                        onAddToQueue = { onAddToQueue(track) }
                     )
                 }
             }
@@ -881,7 +1211,7 @@ private fun GlassFilterPill(
 ) {
     Box(
         modifier = Modifier
-            .pressScale(0.94f)
+            .pressScale()
             .clip(PillShape)
             .background(if (selected) AccentSky.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.06f))
             .border(
@@ -905,12 +1235,14 @@ private fun GlassFilterPill(
 private fun SearchTab(
     query: String,
     setQuery: (String) -> Unit,
-    tracks: List<Track>,
+    tracks: List<AudioTrack>,
     currentTrackId: Long?,
     isPlaying: Boolean,
     bottomPadding: Dp,
-    onPlay: (Track) -> Unit,
-    onToggleLike: (Track) -> Unit
+    onPlay: (AudioTrack) -> Unit,
+    onToggleLike: (AudioTrack) -> Unit,
+    onPlayNext: (AudioTrack) -> Unit,
+    onAddToQueue: (AudioTrack) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         OutlinedTextField(
@@ -963,7 +1295,9 @@ private fun SearchTab(
                         isActive = isActive,
                         isPlaying = isActive && isPlaying,
                         onPlay = { onPlay(track) },
-                        onToggleLike = { onToggleLike(track) }
+                        onToggleLike = { onToggleLike(track) },
+                        onPlayNext = { onPlayNext(track) },
+                        onAddToQueue = { onAddToQueue(track) }
                     )
                 }
             }
@@ -973,25 +1307,28 @@ private fun SearchTab(
 
 @Composable
 private fun TrackRowCard(
-    track: Track,
+    track: AudioTrack,
     isActive: Boolean,
     isPlaying: Boolean,
     onPlay: () -> Unit,
-    onToggleLike: () -> Unit
+    onToggleLike: () -> Unit,
+    onPlayNext: () -> Unit,
+    onAddToQueue: () -> Unit
 ) {
     val titleColor by animateColorAsState(
         targetValue = if (isActive) AccentSky else Color.White,
         animationSpec = tween(220),
         label = "trackTitleColor"
     )
+    var menuExpanded by remember { mutableStateOf(false) }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .pressScale(0.94f)
+            .pressScale()
             .glassCard(shape = RoundedCornerShape(20.dp), active = isActive)
             .clickable(onClick = onPlay)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -1037,16 +1374,64 @@ private fun TrackRowCard(
             }
         }
 
-        IconButton(
-            onClick = onToggleLike,
-            modifier = Modifier.pressScale(0.94f)
-        ) {
-            Icon(
-                imageVector = if (track.liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                contentDescription = "Like",
-                tint = if (track.liked) Color(0xFFFB7185) else Color.White.copy(alpha = 0.55f),
-                modifier = Modifier.size(20.dp)
-            )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(
+                onClick = onToggleLike,
+                modifier = Modifier
+                    .size(38.dp)
+                    .pressScale()
+            ) {
+                Icon(
+                    imageVector = if (track.liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    contentDescription = "Like",
+                    tint = if (track.liked) Color(0xFFFB7185) else Color.White.copy(alpha = 0.55f),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            Box {
+                IconButton(
+                    onClick = { menuExpanded = true },
+                    modifier = Modifier
+                        .size(36.dp)
+                        .pressScale()
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "Queue options",
+                        tint = Color.White.copy(alpha = 0.65f),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                    containerColor = Color(0xF016161D),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Play Next", color = Color.White) },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.PlaylistPlay, contentDescription = null, tint = AccentSky)
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onPlayNext()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Add to Queue", color = Color.White) },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.PlaylistAdd, contentDescription = null, tint = AccentSky)
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onAddToQueue()
+                        }
+                    )
+                }
+            }
         }
     }
 }
@@ -1061,33 +1446,36 @@ private fun ArtworkThumb(
 ) {
     val palette = remember(trackId) { artworkColorsFor(trackId) }
     val infinite = rememberInfiniteTransition(label = "playingGlow")
-    val pulseScale by infinite.animateFloat(
+    val pulseRaw by infinite.animateFloat(
         initialValue = 0.97f,
-        targetValue = 1.05f,
+        targetValue = 1.04f,
         animationSpec = infiniteRepeatable(
             animation = tween(950, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "pulseScale"
+        label = "pulseRaw"
     )
-    val glowAlpha by infinite.animateFloat(
+    val glowRaw by infinite.animateFloat(
         initialValue = 0.35f,
         targetValue = 0.85f,
         animationSpec = infiniteRepeatable(
             animation = tween(950, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "glowAlpha"
+        label = "glowRaw"
+    )
+    val pulseScale by animateFloatAsState(
+        targetValue = if (isPlaying) pulseRaw else 1f,
+        animationSpec = IosSpring,
+        label = "pulseScale"
     )
 
     Box(
         modifier = Modifier
             .size(size)
             .graphicsLayer {
-                if (isPlaying) {
-                    scaleX = pulseScale
-                    scaleY = pulseScale
-                }
+                scaleX = pulseScale
+                scaleY = pulseScale
             }
             .clip(RoundedCornerShape(corner))
             .background(
@@ -1100,7 +1488,7 @@ private fun ArtworkThumb(
             )
             .border(
                 width = 1.dp,
-                color = if (isActive) AccentSky.copy(alpha = if (isPlaying) glowAlpha else 0.55f) else Color.White.copy(alpha = 0.16f),
+                color = if (isActive) AccentSky.copy(alpha = if (isPlaying) glowRaw else 0.55f) else Color.White.copy(alpha = 0.16f),
                 shape = RoundedCornerShape(corner)
             ),
         contentAlignment = Alignment.Center
@@ -1124,46 +1512,48 @@ private fun EqualizerBars(
     color: Color
 ) {
     val transition = rememberInfiniteTransition(label = "eqBars")
-    val bar1 by transition.animateFloat(
-        initialValue = 0.30f,
-        targetValue = 0.95f,
+    val anim1 by transition.animateFloat(
+        initialValue = 0.28f,
+        targetValue = 0.96f,
         animationSpec = infiniteRepeatable(
             animation = tween(420, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "bar1"
+        label = "eq1"
     )
-    val bar2 by transition.animateFloat(
-        initialValue = 0.90f,
-        targetValue = 0.35f,
+    val anim2 by transition.animateFloat(
+        initialValue = 0.92f,
+        targetValue = 0.32f,
         animationSpec = infiniteRepeatable(
             animation = tween(560, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "bar2"
+        label = "eq2"
     )
-    val bar3 by transition.animateFloat(
-        initialValue = 0.45f,
+    val anim3 by transition.animateFloat(
+        initialValue = 0.42f,
         targetValue = 1.0f,
         animationSpec = infiniteRepeatable(
             animation = tween(490, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "bar3"
+        label = "eq3"
     )
 
-    val heights = if (isPlaying) listOf(bar1, bar2, bar3) else listOf(0.32f, 0.52f, 0.38f)
+    val b1 by animateFloatAsState(if (isPlaying) anim1 else 0.24f, tween(200), label = "eqSmooth1")
+    val b2 by animateFloatAsState(if (isPlaying) anim2 else 0.34f, tween(200), label = "eqSmooth2")
+    val b3 by animateFloatAsState(if (isPlaying) anim3 else 0.24f, tween(200), label = "eqSmooth3")
 
     Row(
         modifier = Modifier.height(16.dp),
         horizontalArrangement = Arrangement.spacedBy(2.5.dp),
         verticalAlignment = Alignment.Bottom
     ) {
-        heights.forEach { fraction ->
+        listOf(b1, b2, b3).forEach { fraction ->
             Box(
                 modifier = Modifier
                     .width(3.dp)
-                    .fillMaxHeight(fraction)
+                    .fillMaxHeight(fraction.coerceIn(0.18f, 1f))
                     .clip(CircleShape)
                     .background(color)
             )
@@ -1197,18 +1587,42 @@ private fun FormatBadge(format: String, active: Boolean) {
 }
 
 @Composable
+private fun PlayPauseMorphIcon(
+    isPlaying: Boolean,
+    tint: Color,
+    size: Dp
+) {
+    AnimatedContent(
+        targetState = isPlaying,
+        transitionSpec = {
+            (scaleIn(initialScale = 0.72f, animationSpec = tween(180)) + fadeIn(tween(150)))
+                .togetherWith(scaleOut(targetScale = 0.72f, animationSpec = tween(140)) + fadeOut(tween(110)))
+        },
+        label = "playPauseMorph"
+    ) { playing ->
+        Icon(
+            imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+            contentDescription = if (playing) "Pause" else "Play",
+            tint = tint,
+            modifier = Modifier.size(size)
+        )
+    }
+}
+
+@Composable
 private fun MiniPlayerCard(
-    track: Track,
+    track: AudioTrack,
     isPlaying: Boolean,
     progress: Float,
     onOpen: () -> Unit,
+    onOpenQueue: () -> Unit,
     onTogglePlay: () -> Unit,
     onNext: () -> Unit
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .pressScale(0.96f)
+            .pressScale(targetScale = 0.96f, targetAlpha = 0.92f)
             .frostedGlass(GlassCardShape)
             .clickable(onClick = onOpen)
     ) {
@@ -1217,7 +1631,7 @@ private fun MiniPlayerCard(
                 .fillMaxWidth()
                 .padding(start = 12.dp, end = 10.dp, top = 10.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             ArtworkThumb(
                 trackId = track.id,
@@ -1243,29 +1657,45 @@ private fun MiniPlayerCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
-                        .pressScale(0.94f)
+                        .size(34.dp)
+                        .pressScale()
                         .clip(CircleShape)
-                        .background(AccentSky)
-                        .clickable(onClick = onTogglePlay),
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                        .clickable(onClick = onOpenQueue),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (isPlaying) "Pause" else "Play",
-                        tint = Color.Black,
-                        modifier = Modifier.size(20.dp)
+                        imageVector = Icons.Rounded.QueueMusic,
+                        contentDescription = "Queue",
+                        tint = Color.White.copy(alpha = 0.9f),
+                        modifier = Modifier.size(18.dp)
                     )
                 }
                 Box(
                     modifier = Modifier
                         .size(36.dp)
-                        .pressScale(0.94f)
+                        .pressScale()
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.1f))
+                        .background(AccentSky)
+                        .clickable(onClick = onTogglePlay),
+                    contentAlignment = Alignment.Center
+                ) {
+                    PlayPauseMorphIcon(
+                        isPlaying = isPlaying,
+                        tint = Color.Black,
+                        size = 20.dp
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .pressScale()
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.10f))
                         .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
                         .clickable(onClick = onNext),
                     contentAlignment = Alignment.Center
@@ -1321,10 +1751,7 @@ private fun LiquidGlassNavBar(
         val tabWidth = maxWidth / items.size
         val pillOffset by animateDpAsState(
             targetValue = tabWidth * selectedTab,
-            animationSpec = spring(
-                dampingRatio = 0.78f,
-                stiffness = Spring.StiffnessMediumLow
-            ),
+            animationSpec = IosSpringDp,
             label = "navPillOffset"
         )
 
@@ -1357,6 +1784,7 @@ private fun LiquidGlassNavBar(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
+                        .pressScale()
                         .clip(PillShape)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
@@ -1386,13 +1814,16 @@ private fun LiquidGlassNavBar(
 
 @Composable
 private fun FullPlayerOverlay(
-    track: Track,
+    track: AudioTrack,
     isPlaying: Boolean,
     positionMs: Long,
     durationMs: Long,
     shuffleEnabled: Boolean,
-    repeatOne: Boolean,
+    repeatMode: Int,
+    queueCount: Int,
+    dragHandleModifier: Modifier,
     onClose: () -> Unit,
+    onOpenQueue: () -> Unit,
     onTogglePlay: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
@@ -1405,6 +1836,12 @@ private fun FullPlayerOverlay(
     val safeDuration = durationMs.coerceAtLeast(1L)
     var draggingFraction by remember { mutableStateOf<Float?>(null) }
     val sliderFraction = draggingFraction ?: (positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+
+    val artBreathScale by animateFloatAsState(
+        targetValue = if (isPlaying) 1.0f else 0.90f,
+        animationSpec = IosSpring,
+        label = "artBreathScale"
+    )
 
     Box(
         modifier = Modifier
@@ -1429,39 +1866,68 @@ private fun FullPlayerOverlay(
             }
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(horizontal = 24.dp, vertical = 16.dp)
+            .padding(horizontal = 24.dp, vertical = 12.dp)
     ) {
         Column(
             modifier = Modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(dragHandleModifier),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                IconButton(
-                    onClick = onClose,
+                Box(
                     modifier = Modifier
-                        .pressScale(0.94f)
-                        .glassCard(CircleShape)
+                        .width(42.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.28f))
+                )
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Close", tint = Color.White)
-                }
+                    IconButton(
+                        onClick = onClose,
+                        modifier = Modifier
+                            .pressScale()
+                            .glassCard(CircleShape)
+                    ) {
+                        Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Close", tint = Color.White)
+                    }
 
-                FormatBadge(format = track.format, active = true)
+                    FormatBadge(format = track.format, active = true)
 
-                IconButton(
-                    onClick = onToggleLike,
-                    modifier = Modifier
-                        .pressScale(0.94f)
-                        .glassCard(CircleShape)
-                ) {
-                    Icon(
-                        imageVector = if (track.liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                        contentDescription = "Like",
-                        tint = if (track.liked) Color(0xFFFB7185) else Color.White
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        IconButton(
+                            onClick = onOpenQueue,
+                            modifier = Modifier
+                                .pressScale()
+                                .glassCard(CircleShape)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.QueueMusic,
+                                contentDescription = "Queue ($queueCount)",
+                                tint = AccentSky
+                            )
+                        }
+                        IconButton(
+                            onClick = onToggleLike,
+                            modifier = Modifier
+                                .pressScale()
+                                .glassCard(CircleShape)
+                        ) {
+                            Icon(
+                                imageVector = if (track.liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                contentDescription = "Like",
+                                tint = if (track.liked) Color(0xFFFB7185) else Color.White
+                            )
+                        }
+                    }
                 }
             }
 
@@ -1469,8 +1935,12 @@ private fun FullPlayerOverlay(
 
             Box(
                 modifier = Modifier
-                    .size(230.dp)
-                    .glassCard(RoundedCornerShape(36.dp), active = true),
+                    .size(236.dp)
+                    .graphicsLayer {
+                        scaleX = artBreathScale
+                        scaleY = artBreathScale
+                    }
+                    .glassCard(RoundedCornerShape(36.dp), active = isPlaying),
                 contentAlignment = Alignment.Center
             ) {
                 Box(
@@ -1478,7 +1948,7 @@ private fun FullPlayerOverlay(
                         .fillMaxSize()
                         .background(
                             Brush.linearGradient(
-                                listOf(palette[0].copy(alpha = 0.32f), palette[1].copy(alpha = 0.22f))
+                                listOf(palette[0].copy(alpha = 0.34f), palette[1].copy(alpha = 0.22f))
                             )
                         ),
                     contentAlignment = Alignment.Center
@@ -1487,7 +1957,7 @@ private fun FullPlayerOverlay(
                         imageVector = if (isPlaying) Icons.Rounded.GraphicEq else Icons.Rounded.MusicNote,
                         contentDescription = null,
                         tint = AccentSky,
-                        modifier = Modifier.size(86.dp)
+                        modifier = Modifier.size(88.dp)
                     )
                 }
             }
@@ -1559,14 +2029,13 @@ private fun FullPlayerOverlay(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onToggleShuffle, modifier = Modifier.pressScale(0.94f)) {
-                    Icon(
-                        imageVector = Icons.Rounded.Shuffle,
-                        contentDescription = "Shuffle",
-                        tint = if (shuffleEnabled) AccentSky else Color.White.copy(alpha = 0.6f)
-                    )
-                }
-                IconButton(onClick = onPrevious, modifier = Modifier.pressScale(0.94f)) {
+                ModeToggleButton(
+                    icon = Icons.Rounded.Shuffle,
+                    contentDescription = "Shuffle",
+                    active = shuffleEnabled,
+                    onClick = onToggleShuffle
+                )
+                IconButton(onClick = onPrevious, modifier = Modifier.pressScale()) {
                     Icon(
                         imageVector = Icons.Rounded.SkipPrevious,
                         contentDescription = "Previous",
@@ -1577,20 +2046,19 @@ private fun FullPlayerOverlay(
                 Box(
                     modifier = Modifier
                         .size(68.dp)
-                        .pressScale(0.94f)
+                        .pressScale()
                         .clip(CircleShape)
                         .background(AccentSky)
                         .clickable(onClick = onTogglePlay),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (isPlaying) "Pause" else "Play",
+                    PlayPauseMorphIcon(
+                        isPlaying = isPlaying,
                         tint = Color.Black,
-                        modifier = Modifier.size(36.dp)
+                        size = 36.dp
                     )
                 }
-                IconButton(onClick = onNext, modifier = Modifier.pressScale(0.94f)) {
+                IconButton(onClick = onNext, modifier = Modifier.pressScale()) {
                     Icon(
                         imageVector = Icons.Rounded.SkipNext,
                         contentDescription = "Next",
@@ -1598,12 +2066,382 @@ private fun FullPlayerOverlay(
                         modifier = Modifier.size(34.dp)
                     )
                 }
-                IconButton(onClick = onToggleRepeat, modifier = Modifier.pressScale(0.94f)) {
-                    Icon(
-                        imageVector = if (repeatOne) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                        contentDescription = "Repeat",
-                        tint = if (repeatOne) AccentSky else Color.White.copy(alpha = 0.6f)
+                val repeatActive = repeatMode != Player.REPEAT_MODE_OFF
+                val repeatIcon = if (repeatMode == Player.REPEAT_MODE_ONE) {
+                    Icons.Rounded.RepeatOne
+                } else {
+                    Icons.Rounded.Repeat
+                }
+                ModeToggleButton(
+                    icon = repeatIcon,
+                    contentDescription = when (repeatMode) {
+                        Player.REPEAT_MODE_ALL -> "Repeat All"
+                        Player.REPEAT_MODE_ONE -> "Repeat One"
+                        else -> "Repeat Off"
+                    },
+                    active = repeatActive,
+                    onClick = onToggleRepeat
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModeToggleButton(
+    icon: ImageVector,
+    contentDescription: String,
+    active: Boolean,
+    onClick: () -> Unit
+) {
+    val tint by animateColorAsState(
+        targetValue = if (active) AccentSky else Color.White.copy(alpha = 0.56f),
+        animationSpec = tween(200),
+        label = "modeTint"
+    )
+    val dotScale by animateFloatAsState(
+        targetValue = if (active) 1f else 0f,
+        animationSpec = IosSpring,
+        label = "modeDotScale"
+    )
+
+    Column(
+        modifier = Modifier
+            .pressScale()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(22.dp)
+        )
+        Box(
+            modifier = Modifier
+                .size(4.dp)
+                .graphicsLayer {
+                    scaleX = dotScale
+                    scaleY = dotScale
+                    alpha = dotScale
+                }
+                .clip(CircleShape)
+                .background(AccentSky)
+        )
+    }
+}
+
+@Composable
+private fun QueueSheetOverlay(
+    visible: Boolean,
+    queue: List<QueueEntry>,
+    currentQueueIndex: Int,
+    isPlaying: Boolean,
+    tracks: List<AudioTrack>,
+    onClose: () -> Unit,
+    onSelectIndex: (Int) -> Unit,
+    onMoveItem: (Int, Int) -> Unit,
+    onRemoveItem: (Int) -> Unit,
+    onClearUpNext: () -> Unit
+) {
+    val backdropAlpha by animateFloatAsState(
+        targetValue = if (visible) 0.68f else 0f,
+        animationSpec = IosSpring,
+        label = "queueBackdrop"
+    )
+
+    if (visible || backdropAlpha > 0.01f) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = backdropAlpha))
+                .then(
+                    if (visible) {
+                        Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onClose
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
+        )
+    }
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = slideInVertically(
+            animationSpec = IosSpringOffset,
+            initialOffsetY = { it }
+        ) + fadeIn(tween(200)),
+        exit = slideOutVertically(
+            animationSpec = IosSpringOffset,
+            targetOffsetY = { it }
+        ) + fadeOut(tween(160))
+    ) {
+        val nowPlaying = queue.getOrNull(currentQueueIndex)
+        val upNextIndexed = if (currentQueueIndex >= 0 && currentQueueIndex < queue.lastIndex) {
+            queue.mapIndexed { index, entry -> index to entry }.drop(currentQueueIndex + 1)
+        } else {
+            emptyList()
+        }
+
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 560.dp)
+                    .frostedGlass(
+                        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                        baseColor = SheetSurface
                     )
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {}
+                    .navigationBarsPadding()
+                    .padding(horizontal = 18.dp, vertical = 14.dp)
+                    .animateContentSize(spring(dampingRatio = 0.88f, stiffness = 300f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .width(40.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.25f))
+                )
+
+                Spacer(Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Text(
+                            text = "Playback Queue",
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "${queue.size} in queue",
+                            color = Color.White.copy(alpha = 0.56f),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (upNextIndexed.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .pressScale()
+                                    .clip(PillShape)
+                                    .background(Color.White.copy(alpha = 0.08f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.14f), PillShape)
+                                    .clickable(onClick = onClearUpNext)
+                                    .padding(horizontal = 11.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = "Clear Up Next",
+                                    tint = Color.White.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "Clear Up Next",
+                                    color = Color.White.copy(alpha = 0.88f),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        IconButton(
+                            onClick = onClose,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .pressScale()
+                                .glassCard(CircleShape)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Close queue",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                nowPlaying?.let { entry ->
+                    val synced = tracks.firstOrNull { it.id == entry.track.id } ?: entry.track
+                    Text(
+                        text = "Now Playing",
+                        color = AccentSky,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .glassCard(RoundedCornerShape(18.dp), active = true)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        ArtworkThumb(
+                            trackId = synced.id,
+                            isActive = true,
+                            isPlaying = isPlaying,
+                            size = 40.dp,
+                            corner = 11.dp
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = synced.title,
+                                color = AccentSky,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${synced.artist} · ${formatDuration(synced.durationMs)}",
+                                color = Color.White.copy(alpha = 0.62f),
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        FormatBadge(format = synced.format, active = true)
+                    }
+                    Spacer(Modifier.height(14.dp))
+                }
+
+                Text(
+                    text = "Up Next (${upNextIndexed.size})",
+                    color = Color.White.copy(alpha = 0.85f),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(Modifier.height(8.dp))
+
+                if (upNextIndexed.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .glassCard(RoundedCornerShape(18.dp))
+                            .padding(18.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "No upcoming tracks. Use ⋮ on any track to Play Next or Add to Queue.",
+                            color = Color.White.copy(alpha = 0.58f),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(bottom = 12.dp)
+                    ) {
+                        itemsIndexed(
+                            items = upNextIndexed,
+                            key = { _, (_, entry) -> entry.uid }
+                        ) { _, (actualIndex, entry) ->
+                            val synced = tracks.firstOrNull { it.id == entry.track.id } ?: entry.track
+                            val canMoveUp = actualIndex > currentQueueIndex + 1
+                            val canMoveDown = actualIndex < queue.lastIndex
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .animateItem()
+                                    .pressScale()
+                                    .glassCard(RoundedCornerShape(16.dp))
+                                    .clickable { onSelectIndex(actualIndex) }
+                                    .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                ArtworkThumb(
+                                    trackId = synced.id,
+                                    isActive = false,
+                                    isPlaying = false,
+                                    size = 36.dp,
+                                    corner = 10.dp
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = synced.title,
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${synced.artist} · ${formatDuration(synced.durationMs)}",
+                                        color = Color.White.copy(alpha = 0.55f),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onMoveItem(actualIndex, actualIndex - 1) },
+                                    enabled = canMoveUp,
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowUp,
+                                        contentDescription = "Move up",
+                                        tint = if (canMoveUp) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.22f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onMoveItem(actualIndex, actualIndex + 1) },
+                                    enabled = canMoveDown,
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = "Move down",
+                                        tint = if (canMoveDown) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.22f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onRemoveItem(actualIndex) },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Remove from queue",
+                                        tint = Color.White.copy(alpha = 0.65f),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1708,8 +2546,8 @@ private fun isNonMusicRecording(path: String, displayName: String, title: String
 }
 
 @Suppress("DEPRECATION")
-private fun scanMediaStore(context: Context): List<Track> {
-    val out = mutableListOf<Track>()
+private fun scanMediaStore(context: Context): List<AudioTrack> {
+    val out = mutableListOf<AudioTrack>()
     val projection = buildList {
         add(MediaStore.Audio.Media._ID)
         add(MediaStore.Audio.Media.TITLE)
@@ -1763,7 +2601,7 @@ private fun scanMediaStore(context: Context): List<Track> {
             val extFallback = displayName.substringAfterLast('.', "")
             val format = formatAudioCodec(mime ?: extFallback)
 
-            out += Track(
+            out += AudioTrack(
                 id = id,
                 title = title,
                 artist = cleanArtistName(cursor.getString(artistCol)),
@@ -1776,7 +2614,7 @@ private fun scanMediaStore(context: Context): List<Track> {
     return out
 }
 
-private fun readPickedTrack(context: Context, uri: Uri): Track {
+private fun readPickedTrack(context: Context, uri: Uri): AudioTrack {
     var displayName = uri.lastPathSegment ?: "Picked Audio"
     context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
         if (c.moveToFirst()) {
@@ -1806,7 +2644,7 @@ private fun readPickedTrack(context: Context, uri: Uri): Track {
     }
 
     val mime = context.contentResolver.getType(uri) ?: displayName.substringAfterLast('.', "")
-    return Track(
+    return AudioTrack(
         id = uri.toString().hashCode().toLong(),
         title = title,
         artist = cleanArtistName(artist),
