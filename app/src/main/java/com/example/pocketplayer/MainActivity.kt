@@ -410,7 +410,7 @@ private fun PocketApp(player: Player?) {
         }
     }
 
-    fun createMediaItem(track: AudioTrack, artworkBytes: ByteArray?): MediaItem {
+    fun createMediaItem(track: AudioTrack): MediaItem {
         val uid = nextQueueUid++
         val extras = Bundle().apply {
             putLong("track_id", track.id)
@@ -423,9 +423,6 @@ private fun PocketApp(player: Player?) {
             .setExtras(extras)
         if (track.album.isNotBlank()) {
             metadataBuilder.setAlbumTitle(track.album)
-        }
-        if (artworkBytes != null) {
-            metadataBuilder.setArtworkData(artworkBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
         }
         return MediaItem.Builder()
             .setUri(track.uri)
@@ -503,38 +500,6 @@ private fun PocketApp(player: Player?) {
         label = "ambientTint"
     )
 
-    LaunchedEffect(tracks) {
-        if (tracks.isNotEmpty()) {
-            withContext(Dispatchers.IO) {
-                tracks.take(40).forEach { MetadataLoader.loadArtworkBytes(context, it.uri) }
-            }
-        }
-    }
-
-    LaunchedEffect(player, currentQueueIndex, currentTrack?.uri) {
-        val activePlayer = player ?: return@LaunchedEffect
-        val track = currentTrack ?: return@LaunchedEffect
-        val idx = currentQueueIndex
-        if (idx !in 0 until activePlayer.mediaItemCount) return@LaunchedEffect
-        val item = activePlayer.getMediaItemAt(idx)
-        if (item.mediaMetadata.artworkData == null) {
-            val bytes = MetadataLoader.loadArtworkBytes(context, track.uri)
-            if (bytes != null &&
-                idx in 0 until activePlayer.mediaItemCount &&
-                activePlayer.getMediaItemAt(idx).localConfiguration?.uri == track.uri
-            ) {
-                val existing = activePlayer.getMediaItemAt(idx)
-                val updatedMetadata = existing.mediaMetadata.buildUpon()
-                    .setArtworkData(bytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
-                    .build()
-                activePlayer.replaceMediaItem(
-                    idx,
-                    existing.buildUpon().setMediaMetadata(updatedMetadata).build()
-                )
-            }
-        }
-    }
-
     fun showFeedback(msg: String) {
         toastMessage = msg
     }
@@ -565,15 +530,8 @@ private fun PocketApp(player: Player?) {
             return
         }
         scope.launch {
-            val startArtworkBytes = MetadataLoader.loadArtworkBytes(context, startTrack.uri)
-            val mediaItems = sourceList.map { itemTrack ->
-                val bytes = if (itemTrack.id == startTrack.id) {
-                    startArtworkBytes
-                } else {
-                    MetadataLoader.getCachedArtworkBytes(itemTrack.uri)
-                }
-                createMediaItem(itemTrack, bytes)
-            }
+            // Keep queue metadata Binder-safe. Artwork stays in local UI cache.
+            val mediaItems = sourceList.map { itemTrack -> createMediaItem(itemTrack) }
             positionMs = 0L
             durationMs = startTrack.durationMs
             pinnedRepeatOneIndex = startIndex
@@ -612,9 +570,8 @@ private fun PocketApp(player: Player?) {
             return
         }
         scope.launch {
-            val bytes = MetadataLoader.loadArtworkBytes(context, track.uri)
             val insertIndex = (currentQueueIndex + 1).coerceIn(0, activePlayer.mediaItemCount)
-            activePlayer.addMediaItem(insertIndex, createMediaItem(track, bytes))
+            activePlayer.addMediaItem(insertIndex, createMediaItem(track))
             syncQueueFromPlayer()
             showFeedback("Playing next")
         }
@@ -628,8 +585,7 @@ private fun PocketApp(player: Player?) {
             return
         }
         scope.launch {
-            val bytes = MetadataLoader.loadArtworkBytes(context, track.uri)
-            activePlayer.addMediaItem(createMediaItem(track, bytes))
+            activePlayer.addMediaItem(createMediaItem(track))
             syncQueueFromPlayer()
             showFeedback("Added to queue")
         }

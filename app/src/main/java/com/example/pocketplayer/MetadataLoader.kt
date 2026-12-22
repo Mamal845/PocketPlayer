@@ -57,73 +57,86 @@ object MetadataLoader {
     private val dominantColorCache = LruCache<String, Int>(256)
     private val lyricsCache = LruCache<String, LyricsData>(96)
 
+    private const val MAX_ARTWORK_BYTES = 40 * 1024
+
     fun getCachedArtworkBytes(uri: Uri): ByteArray? = artworkBytesCache.get(uri.toString())
 
     suspend fun loadArtworkBytes(context: Context, uri: Uri): ByteArray? = withContext(Dispatchers.IO) {
-        val key = uri.toString()
-        artworkBytesCache.get(key)?.let { return@withContext it }
-        if (noArtworkUris.contains(key)) return@withContext null
+        val uriKey = uri.toString()
+        artworkBytesCache.get(uriKey)?.let { return@withContext it }
+        if (noArtworkUris.contains(uriKey)) return@withContext null
 
-        val bitmap = bitmapCache.get(key) ?: decodeEmbeddedBitmap(context, uri, maxDimPx = 420)?.also { decoded ->
-            val dominant = extractDominantColor(decoded)
-            bitmapCache.put(key, decoded)
-            dominantColorCache.put(key, dominant)
-        }
+        val bitmap = bitmapCache.get("$uriKey#512")
+            ?: bitmapCache.get("$uriKey#256")
+            ?: decodeEmbeddedBitmap(context, uri, maxDimPx = 256)?.also { decoded ->
+                val dominant = extractDominantColor(decoded)
+                bitmapCache.put("$uriKey#256", decoded)
+                dominantColorCache.put(uriKey, dominant)
+            }
         if (bitmap == null) {
             if (noArtworkUris.size > 512) noArtworkUris.clear()
-            noArtworkUris.add(key)
+            noArtworkUris.add(uriKey)
             return@withContext null
         }
 
-        val bytes = compressThumbnailBytes(bitmap, maxDimPx = 256)
-        artworkBytesCache.put(key, bytes)
+        val bytes = compressThumbnailBytes(bitmap, maxDimPx = 256, quality = 70) ?: return@withContext null
+        artworkBytesCache.put(uriKey, bytes)
         bytes
     }
 
-    suspend fun loadArtwork(context: Context, uri: Uri): ArtworkData = withContext(Dispatchers.IO) {
-        val key = uri.toString()
-        bitmapCache.get(key)?.let { cached ->
-            val colorInt = dominantColorCache.get(key)
+    suspend fun loadArtwork(
+        context: Context,
+        uri: Uri,
+        maxDimPx: Int = 512
+    ): ArtworkData = withContext(Dispatchers.IO) {
+        val uriKey = uri.toString()
+        val sizeKey = "$uriKey#$maxDimPx"
+        bitmapCache.get(sizeKey)?.let { cached ->
+            val colorInt = dominantColorCache.get(uriKey)
             val color = if (colorInt != null) Color(colorInt) else DefaultAmbient
             return@withContext ArtworkData(cached, color)
         }
-        if (noArtworkUris.contains(key)) {
+        if (noArtworkUris.contains(uriKey)) {
             return@withContext ArtworkData(null, DefaultAmbient)
         }
 
-        val decoded = decodeEmbeddedBitmap(context, uri, maxDimPx = 420)
+        val decoded = decodeEmbeddedBitmap(context, uri, maxDimPx = maxDimPx)
         if (decoded != null) {
-            val dominant = extractDominantColor(decoded)
-            bitmapCache.put(key, decoded)
-            dominantColorCache.put(key, dominant)
-            if (artworkBytesCache.get(key) == null) {
-                artworkBytesCache.put(key, compressThumbnailBytes(decoded, maxDimPx = 256))
+            val dominant = dominantColorCache.get(uriKey) ?: extractDominantColor(decoded).also {
+                dominantColorCache.put(uriKey, it)
             }
+            bitmapCache.put(sizeKey, decoded)
             ArtworkData(decoded, Color(dominant))
         } else {
             if (noArtworkUris.size > 512) noArtworkUris.clear()
-            noArtworkUris.add(key)
+            noArtworkUris.add(uriKey)
             ArtworkData(null, DefaultAmbient)
         }
     }
 
-    private fun compressThumbnailBytes(source: Bitmap, maxDimPx: Int): ByteArray {
-        val w = source.width
-        val h = source.height
-        val scaled = if (w > maxDimPx || h > maxDimPx) {
-            val scale = min(maxDimPx.toFloat() / w.toFloat(), maxDimPx.toFloat() / h.toFloat())
-            val nw = max(1, (w * scale).toInt())
-            val nh = max(1, (h * scale).toInt())
-            Bitmap.createScaledBitmap(source, nw, nh, true)
-        } else {
-            source
+    private fun compressThumbnailBytes(source: Bitmap, maxDimPx: Int, quality: Int): ByteArray? {
+        return try {
+            val w = source.width
+            val h = source.height
+            if (w <= 0 || h <= 0) return null
+            val scaled = if (w > maxDimPx || h > maxDimPx) {
+                val scale = min(maxDimPx.toFloat() / w.toFloat(), maxDimPx.toFloat() / h.toFloat())
+                val nw = max(1, (w * scale).toInt())
+                val nh = max(1, (h * scale).toInt())
+                Bitmap.createScaledBitmap(source, nw, nh, true)
+            } else {
+                source
+            }
+            val out = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+            if (scaled !== source) {
+                scaled.recycle()
+            }
+            val bytes = out.toByteArray()
+            if (bytes.size > MAX_ARTWORK_BYTES) null else bytes
+        } catch (_: Throwable) {
+            null
         }
-        val out = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, 78, out)
-        if (scaled !== source) {
-            scaled.recycle()
-        }
-        return out.toByteArray()
     }
 
     suspend fun loadLyrics(context: Context, uri: Uri): LyricsData = withContext(Dispatchers.IO) {
