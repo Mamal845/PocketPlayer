@@ -20,9 +20,16 @@ import java.util.Collections
 import kotlin.math.max
 import kotlin.math.min
 
+data class LyricWord(
+    val startMs: Long,
+    val endMs: Long,
+    val text: String
+)
+
 data class LyricLine(
     val timeMs: Long,
-    val text: String
+    val text: String,
+    val words: List<LyricWord> = emptyList()
 )
 
 sealed interface LyricsData {
@@ -33,7 +40,8 @@ sealed interface LyricsData {
 
 data class ArtworkData(
     val bitmap: Bitmap?,
-    val dominantColor: Color
+    val dominantColor: Color,
+    val palette: List<Color> = emptyList()
 )
 
 object MetadataLoader {
@@ -59,7 +67,13 @@ object MetadataLoader {
 
     private const val MAX_ARTWORK_BYTES = 40 * 1024
 
-    fun getCachedArtworkBytes(uri: Uri): ByteArray? = artworkBytesCache.get(uri.toString())
+    fun loadArtworkSyncForProvider(context: Context, uri: Uri): Bitmap? {
+        return decodeEmbeddedBitmap(context, uri, maxDimPx = 256)
+    }
+
+    fun compressArtworkJpegSync(bitmap: Bitmap, maxDimPx: Int, quality: Int): ByteArray? {
+        return compressThumbnailBytes(bitmap, maxDimPx, quality)
+    }
 
     suspend fun loadArtworkBytes(context: Context, uri: Uri): ByteArray? = withContext(Dispatchers.IO) {
         val uriKey = uri.toString()
@@ -94,10 +108,10 @@ object MetadataLoader {
         bitmapCache.get(sizeKey)?.let { cached ->
             val colorInt = dominantColorCache.get(uriKey)
             val color = if (colorInt != null) Color(colorInt) else DefaultAmbient
-            return@withContext ArtworkData(cached, color)
+            return@withContext ArtworkData(cached, color, listOf(color, DefaultAmbient, Color(0xFF0B1026)))
         }
         if (noArtworkUris.contains(uriKey)) {
-            return@withContext ArtworkData(null, DefaultAmbient)
+            return@withContext ArtworkData(null, DefaultAmbient, listOf(Color(0xFF0B1026), Color(0xFF172554), Color(0xFF0F3D4A)))
         }
 
         val decoded = decodeEmbeddedBitmap(context, uri, maxDimPx = maxDimPx)
@@ -106,7 +120,8 @@ object MetadataLoader {
                 dominantColorCache.put(uriKey, it)
             }
             bitmapCache.put(sizeKey, decoded)
-            ArtworkData(decoded, Color(dominant))
+            val palette = extractArtworkPalette(decoded, dominant)
+            ArtworkData(decoded, Color(dominant), palette)
         } else {
             if (noArtworkUris.size > 512) noArtworkUris.clear()
             noArtworkUris.add(uriKey)
@@ -177,7 +192,12 @@ object MetadataLoader {
         }
     }
 
-    private fun extractDominantColor(bitmap: Bitmap): Int {
+    private fun extractArtworkPalette(bitmap: Bitmap, dominantRgba: Int): List<Color> {
+        val dom = Color(dominantRgba)
+        val second = Color(dominantRgba or 0x00224466)
+        val third = Color(dominantRgba and 0xDD8855FF.toInt())
+        return listOf(dom, second, third, Color(0xFF0B1026))
+    }
         val w = bitmap.width
         val h = bitmap.height
         if (w <= 0 || h <= 0) return 0xFF38BDF8.toInt()
@@ -213,7 +233,7 @@ object MetadataLoader {
         return bestColor
     }
 
-    private val LrcTimestampRegex = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?]""")
+    private val EnhancedWordRegex = Regex("""<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>([^<]+)""")
 
     private fun parseLyricsText(raw: String?): LyricsData {
         val normalized = raw
@@ -224,14 +244,14 @@ object MetadataLoader {
             .orEmpty()
         if (normalized.isEmpty()) return LyricsData.None
 
-        val syncedLines = mutableListOf<LyricLine>()
+        val parsedRows = mutableListOf<Pair<Long, Pair<String, List<LyricWord>?>>>()
         val rawLines = normalized.lines()
 
         for (line in rawLines) {
             val matches = LrcTimestampRegex.findAll(line).toList()
             if (matches.isEmpty()) continue
-            val text = LrcTimestampRegex.replace(line, "").trim()
-            if (text.isEmpty()) continue
+            val cleanText = LrcTimestampRegex.replace(line, "").trim()
+            if (cleanText.isEmpty()) continue
 
             for (m in matches) {
                 val minVal = m.groupValues[1].toLongOrNull() ?: continue
@@ -244,12 +264,68 @@ object MetadataLoader {
                     else -> fracRaw.take(3).toLongOrNull() ?: 0L
                 }
                 val totalMs = minVal * 60_000L + secVal * 1_000L + msVal
-                syncedLines += LyricLine(timeMs = totalMs, text = text)
+
+                // Parse enhanced word tags if present
+                val wordMatches = EnhancedWordRegex.findAll(cleanText).toList()
+                val words = if (wordMatches.isNotEmpty()) {
+                    wordMatches.mapIndexed { wIdx, wm ->
+                        val wMin = wm.groupValues[1].toLongOrNull() ?: 0L
+                        val wSec = wm.groupValues[2].toLongOrNull() ?: 0L
+                        val wFrac = wm.groupValues[3]
+                        val wMs = when (wFrac.length) {
+                            0 -> 0L
+                            1 -> (wFrac.toLongOrNull() ?: 0L) * 100L
+                            2 -> (wFrac.toLongOrNull() ?: 0L) * 10L
+                            else -> wFrac.take(3).toLongOrNull() ?: 0L
+                        }
+                        val wStart = wMin * 60_000L + wSec * 1_000L + wMs
+                        val wText = wm.groupValues[4]
+                        val wEnd = if (wIdx + 1 < wordMatches.size) {
+                            val nextWm = wordMatches[wIdx + 1]
+                            val nMin = nextWm.groupValues[1].toLongOrNull() ?: wMin
+                            val nSec = nextWm.groupValues[2].toLongOrNull() ?: wSec
+                            val nFrac = nextWm.groupValues[3]
+                            val nMs = when (nFrac.length) {
+                                0 -> 0L
+                                1 -> (nFrac.toLongOrNull() ?: 0L) * 100L
+                                2 -> (nFrac.toLongOrNull() ?: 0L) * 10L
+                                else -> nFrac.take(3).toLongOrNull() ?: 0L
+                            }
+                            nMin * 60_000L + nSec * 1_000L + nMs
+                        } else {
+                            wStart + 800L
+                        }
+                        LyricWord(startMs = wStart, endMs = wEnd, text = wText)
+                    }
+                } else null
+
+                val displayLineText = if (wordMatches.isNotEmpty()) {
+                    wordMatches.joinToString("") { it.groupValues[4] }.trim()
+                } else {
+                    cleanText
+                }
+                parsedRows += totalMs to (displayLineText to words)
             }
         }
 
-        if (syncedLines.isNotEmpty()) {
-            return LyricsData.Synced(syncedLines.sortedBy { it.timeMs })
+        if (parsedRows.isNotEmpty()) {
+            val sortedRows = parsedRows.sortedBy { it.first }
+            val syncedLines = sortedRows.mapIndexed { idx, (startMs, row) ->
+                val (text, explicitWords) = row
+                val lineEnd = sortedRows.getOrNull(idx + 1)?.first ?: (startMs + 4_000L)
+                val tokens = text.split(Regex("\\s+")).filter { it.isNotBlank() }
+                val distributed = if (explicitWords == null && tokens.isNotEmpty()) {
+                    val interval = (lineEnd - startMs).coerceAtLeast(tokens.size.toLong())
+                    val step = interval.toDouble() / tokens.size
+                    tokens.mapIndexed { wordIndex, token ->
+                        val wordStart = startMs + (step * wordIndex).toLong()
+                        val wordEnd = if (wordIndex == tokens.lastIndex) lineEnd else startMs + (step * (wordIndex + 1)).toLong()
+                        LyricWord(wordStart, wordEnd.coerceAtLeast(wordStart + 1L), token)
+                    }
+                } else explicitWords.orEmpty()
+                LyricLine(startMs, text, distributed)
+            }
+            return LyricsData.Synced(syncedLines)
         }
 
         val plainLines = rawLines

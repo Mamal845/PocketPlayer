@@ -47,10 +47,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -139,6 +143,10 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -309,24 +317,34 @@ private fun Modifier.pressScale(
     var pressed by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
         targetValue = if (pressed) targetScale else 1f,
-        animationSpec = IosSpring,
+        animationSpec = spring(dampingRatio = 0.58f, stiffness = 380f),
         label = "pressScale"
     )
     val alpha by animateFloatAsState(
         targetValue = if (pressed) targetAlpha else 1f,
-        animationSpec = IosSpring,
+        animationSpec = spring(dampingRatio = 0.58f, stiffness = 380f),
         label = "pressAlpha"
     )
+    val haptics = LocalHapticFeedback.current
     this
         .graphicsLayer {
             scaleX = scale
             scaleY = scale
             this.alpha = alpha
         }
+        .drawBehind {
+            if (pressed) {
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.12f),
+                    cornerRadius = CornerRadius(20.dp.toPx(), 20.dp.toPx())
+                )
+            }
+        }
         .pointerInput(Unit) {
             awaitEachGesture {
                 awaitFirstDown(requireUnconsumed = false)
                 pressed = true
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 do {
                     val event = awaitPointerEvent(PointerEventPass.Final)
                     val allUp = event.changes.all { !it.pressed }
@@ -412,15 +430,20 @@ private fun PocketApp(player: Player?) {
 
     fun createMediaItem(track: AudioTrack): MediaItem {
         val uid = nextQueueUid++
+        val artUri = ArtworkProvider.artworkUri(context, track.uri)
         val extras = Bundle().apply {
             putLong("track_id", track.id)
             putString("track_format", track.format)
             putLong("track_duration_ms", track.durationMs)
+            putString("track_uri", track.uri.toString())
         }
         val metadataBuilder = MediaMetadata.Builder()
             .setTitle(track.title)
             .setArtist(track.artist)
             .setExtras(extras)
+        if (artUri != null) {
+            metadataBuilder.setArtworkUri(artUri)
+        }
         if (track.album.isNotBlank()) {
             metadataBuilder.setAlbumTitle(track.album)
         }
@@ -439,6 +462,9 @@ private fun PocketApp(player: Player?) {
             currentQueueIndex = -1
             pinnedRepeatOneIndex = -1
             fullPlayerOpen = false
+            positionMs = 0L
+            durationMs = 0L
+            isPlaying = false
             return
         }
         val entries = (0 until count).mapNotNull { idx ->
@@ -714,7 +740,9 @@ private fun PocketApp(player: Player?) {
             return@DisposableEffect onDispose {}
         }
         val listener = object : Player.Listener {
-            override fun onIsPlayingChanged(playing: Boolean) {
+            override fun onPlayerError(error: PlaybackException) {
+                toastMessage = "Playback error: ${error.errorCodeName.takeIf { !it.isNullOrBlank() } ?: "Unknown"}"
+            }
                 isPlaying = playing
             }
 
@@ -784,33 +812,52 @@ private fun PocketApp(player: Player?) {
     }
 
     LaunchedEffect(Unit) {
-        if (ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED) {
-            tracks = scanMediaStore(context)
+        withContext(Dispatchers.IO) {
+            if (ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED) {
+                val scanned = scanMediaStore(context)
+                withContext(Dispatchers.Main) {
+                    tracks = scanned
+                }
+            }
         }
     }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { pickedUri ->
-            val picked = readPickedTrack(context, pickedUri)
-            val updatedList = if (tracks.none { it.uri == pickedUri }) {
-                listOf(picked) + tracks
-            } else {
-                tracks
+            scope.launch(Dispatchers.IO) {
+                val picked = readPickedTrack(context, pickedUri)
+                withContext(Dispatchers.Main) {
+                    val updatedList = if (tracks.none { it.uri == pickedUri }) {
+                        listOf(picked) + tracks
+                    } else {
+                        tracks
+                    }
+                    tracks = updatedList
+                    playFromList(updatedList, picked)
+                }
             }
-            tracks = updatedList
-            playFromList(updatedList, picked)
         }
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
-            tracks = scanMediaStore(context)
+            scope.launch(Dispatchers.IO) {
+                val scanned = scanMediaStore(context)
+                withContext(Dispatchers.Main) {
+                    tracks = scanned
+                }
+            }
         }
     }
 
     fun scanNow() {
         if (ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED) {
-            tracks = scanMediaStore(context)
+            scope.launch(Dispatchers.IO) {
+                val scanned = scanMediaStore(context)
+                withContext(Dispatchers.Main) {
+                    tracks = scanned
+                }
+            }
         } else {
             permissionLauncher.launch(audioPermission)
         }
@@ -2027,28 +2074,46 @@ private fun FullPlayerOverlay(
     onToggleLike: () -> Unit
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val safeDuration = durationMs.coerceAtLeast(1L)
     var draggingFraction by remember { mutableStateOf<Float?>(null) }
     val sliderFraction = draggingFraction ?: (positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
     var showLyrics by remember { mutableStateOf(false) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    val dragOffset by rememberUpdatedState(dragOffsetY)
+    val dragTarget = with(density) { 120.dp.toPx() }
 
+    val artwork by produceState<ArtworkData?>(initialValue = null, key1 = track.uri) {
+        value = MetadataLoader.loadArtwork(context, track.uri, maxDimPx = 512)
+    }
     val lyricsData by produceState<LyricsData>(initialValue = LyricsData.None, key1 = track.uri) {
         value = MetadataLoader.loadLyrics(context, track.uri)
     }
 
     val artBreathScale by animateFloatAsState(
-        targetValue = if (isPlaying) 1.0f else 0.92f,
+        targetValue = if (isPlaying) 1.0f else 0.93f,
         animationSpec = IosSpring,
         label = "artBreathScale"
     )
 
-    val bgTopTarget = if (hasArtwork) lerp(RoyalBlueDeep, ambientColor, 0.14f) else RoyalBlueDeep
-    val bgMidTarget = if (hasArtwork) lerp(RoyalBlueMid, ambientColor, 0.22f) else RoyalBlueMid
-    val bgEndTarget = if (hasArtwork) lerp(OceanTeal, ambientColor, 0.28f) else OceanTeal
-
-    val bgTop by animateColorAsState(bgTopTarget, tween(700), label = "fullBgTop")
-    val bgMid by animateColorAsState(bgMidTarget, tween(700), label = "fullBgMid")
-    val bgEnd by animateColorAsState(bgEndTarget, tween(700), label = "fullBgEnd")
+    val palette = artwork?.palette?.takeIf { it.isNotEmpty() }
+        ?: listOf(Color(0xFF0B1026), Color(0xFF172554), Color(0xFF0F3D4A))
+    val bgTop by animateColorAsState(palette[0], tween(900), label = "fullBgTop")
+    val bgMid by animateColorAsState(palette.getOrElse(1) { palette[0] }, tween(900), label = "fullBgMid")
+    val bgEnd by animateColorAsState(palette.getOrElse(2) { palette[0] }, tween(900), label = "fullBgEnd")
+    val infiniteTransition = rememberInfiniteTransition(label = "nowPlayingOrbs")
+    val orbPhase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(18000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "orbDrift"
+    )
+    val orbBreath by infiniteTransition.animateFloat(
+        initialValue = 0.72f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(7000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "orbBreath"
+    )
 
     val subtitleText = if (track.album.isNotBlank()) {
         "${track.artist} - ${track.album}"
@@ -2059,28 +2124,55 @@ private fun FullPlayerOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) {}
+            .graphicsLayer {
+                translationY = dragOffsetY.coerceAtLeast(0f)
+                val progress = (dragOffsetY / dragTarget).coerceIn(0f, 1f)
+                scaleX = 1f - progress * 0.035f
+                scaleY = 1f - progress * 0.035f
+                alpha = 1f - progress * 0.18f
+            }
+            .pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onVerticalDrag = { change, dragAmount ->
+                        change.consume()
+                        dragOffsetY = (dragOffsetY + dragAmount).coerceAtLeast(0f)
+                    },
+                    onDragEnd = {
+                        if (dragOffsetY > dragTarget) onClose()
+                        else dragOffsetY = 0f
+                    },
+                    onDragCancel = { dragOffsetY = 0f }
+                )
+            }
             .drawBehind {
+                drawRect(Color(0xFF050508))
                 drawRect(
                     Brush.linearGradient(
                         colors = listOf(bgTop, bgMid, bgEnd),
                         start = Offset.Zero,
                         end = Offset(size.width, size.height)
-                    )
+                    ),
+                    alpha = 0.34f
                 )
-                drawRect(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            ambientColor.copy(alpha = if (hasArtwork) 0.24f else 0.12f),
-                            Color.Transparent
+                val phase = orbPhase
+                val breath = orbBreath
+                val radius = size.width * (0.46f + 0.05f * breath)
+                val points = listOf(
+                    Offset(size.width * (0.18f + 0.16f * phase), size.height * (0.22f + 0.08f * (1f - phase))),
+                    Offset(size.width * (0.80f - 0.12f * phase), size.height * (0.52f + 0.08f * phase)),
+                    Offset(size.width * (0.40f + 0.12f * phase), size.height * (0.88f - 0.08f * phase))
+                )
+                listOf(bgTop, bgMid, bgEnd).forEachIndexed { index, color ->
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(color.copy(alpha = 0.24f * breath), color.copy(alpha = 0.08f), Color.Transparent),
+                            center = points[index],
+                            radius = radius
                         ),
-                        center = Offset(size.width * 0.5f, size.height * 0.34f),
-                        radius = size.width * 0.85f
+                        radius = radius,
+                        center = points[index]
                     )
-                )
+                }
             }
             .statusBarsPadding()
             .navigationBarsPadding()
@@ -2199,13 +2291,33 @@ private fun FullPlayerOverlay(
                         TrackArtwork(
                             uri = track.uri,
                             size = 248.dp,
-                            corner = 30.dp,
+                            corner = 24.dp,
                             isActive = isPlaying,
                             isPlaying = isPlaying,
-                            modifier = Modifier.graphicsLayer {
-                                scaleX = artBreathScale
-                                scaleY = artBreathScale
-                            }
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(1f)
+                                .graphicsLayer {
+                                    scaleX = artBreathScale
+                                    scaleY = artBreathScale
+                                    shadowElevation = 18.dp.toPx()
+                                    shape = RoundedCornerShape(24.dp)
+                                    clip = true
+                                }
+                                .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(24.dp))
+                                .pointerInput(track.id) {
+                                    detectVerticalDragGestures(
+                                        onVerticalDrag = { change, dragAmount ->
+                                            change.consume()
+                                            dragOffsetY = (dragOffsetY + dragAmount).coerceAtLeast(0f)
+                                        },
+                                        onDragEnd = {
+                                            if (dragOffsetY > dragTarget) onClose()
+                                            else dragOffsetY = 0f
+                                        },
+                                        onDragCancel = { dragOffsetY = 0f }
+                                    )
+                                }
                         )
                     }
                 } else {
@@ -2387,14 +2499,17 @@ private fun LiquidGlassSeekBar(
     val clamped = fraction.coerceIn(0f, 1f)
     val currentOnScrub by rememberUpdatedState(onScrub)
     val currentOnScrubFinished by rememberUpdatedState(onScrubFinished)
+    var isDragging by remember { mutableStateOf(false) }
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(30.dp)
+            .height(36.dp)
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    val thumbRadiusPx = 11.dp.toPx()
+                    isDragging = true
+                    val thumbRadiusPx = 15.dp.toPx()
                     val usableWidth = (size.width - thumbRadiusPx * 2f).coerceAtLeast(1f)
                     fun fractionFor(x: Float): Float =
                         ((x - thumbRadiusPx) / usableWidth).coerceIn(0f, 1f)
@@ -2408,6 +2523,7 @@ private fun LiquidGlassSeekBar(
                         val change = event.changes.firstOrNull() ?: break
                         if (!change.pressed) {
                             change.consume()
+                            isDragging = false
                             currentOnScrubFinished(lastFraction)
                             break
                         }
@@ -2419,28 +2535,39 @@ private fun LiquidGlassSeekBar(
             },
         contentAlignment = Alignment.Center
     ) {
+        val animatedTrackHeight by animateDpAsState(
+            targetValue = if (isDragging) 10.dp else 6.dp,
+            animationSpec = IosSpringDp,
+            label = "trackHeightAnim"
+        )
+        val animatedThumbRadius by animateDpAsState(
+            targetValue = if (isDragging) 15.dp else 11.dp,
+            animationSpec = IosSpringDp,
+            label = "thumbRadiusAnim"
+        )
+
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val trackHeightPx = 6.dp.toPx()
-            val thumbRadiusPx = 11.dp.toPx()
+            val trackHeightPx = animatedTrackHeight.toPx()
+            val thumbRadiusPx = animatedThumbRadius.toPx()
             val rimStrokePx = 1.2.dp.toPx()
             val usableWidth = (size.width - thumbRadiusPx * 2f).coerceAtLeast(1f)
             val trackTop = (size.height - trackHeightPx) / 2f
             val corner = CornerRadius(trackHeightPx / 2f, trackHeightPx / 2f)
 
-            // Inactive track
+            // Inactive monochrome glass track
             drawRoundRect(
-                color = Color.White.copy(alpha = 0.72f),
+                color = Color.White.copy(alpha = 0.24f),
                 topLeft = Offset(thumbRadiusPx, trackTop),
                 size = Size(usableWidth, trackHeightPx),
                 cornerRadius = corner
             )
 
-            // Active gradient track
+            // Active translucent white filled track with sheen
             val filledWidth = usableWidth * clamped
             if (filledWidth > 0.5f) {
                 drawRoundRect(
                     brush = Brush.horizontalGradient(
-                        colors = listOf(SeekMint, SeekLimeMid, SeekLimeEnd),
+                        colors = listOf(Color.White.copy(alpha = 0.90f), Color.White.copy(alpha = 0.70f)),
                         startX = thumbRadiusPx,
                         endX = thumbRadiusPx + usableWidth
                     ),
@@ -2450,7 +2577,7 @@ private fun LiquidGlassSeekBar(
                 )
             }
 
-            // Glass droplet thumb
+            // Glass droplet / lens thumb
             val thumbCenter = Offset(thumbRadiusPx + filledWidth, size.height / 2f)
             drawCircle(
                 color = Color.White.copy(alpha = 0.22f),
@@ -2460,9 +2587,9 @@ private fun LiquidGlassSeekBar(
             drawCircle(
                 brush = Brush.linearGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = 0.94f),
-                        Color.White.copy(alpha = 0.52f),
-                        Color.White.copy(alpha = 0.88f)
+                        Color.White.copy(alpha = 0.95f),
+                        Color.White.copy(alpha = 0.35f),
+                        Color.White.copy(alpha = 0.85f)
                     ),
                     start = Offset(thumbCenter.x - thumbRadiusPx, thumbCenter.y - thumbRadiusPx),
                     end = Offset(thumbCenter.x + thumbRadiusPx, thumbCenter.y + thumbRadiusPx)
@@ -2551,39 +2678,83 @@ private fun FullPlayerLyricsView(
                     .fillMaxSize()
                     .liquidGlass(shape = LiquidCardShape),
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 48.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
+                verticalArrangement = Arrangement.spacedBy(22.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 itemsIndexed(lyrics.lines) { index, line ->
                     val isCurrent = index == activeIndex
-                    val textColor by animateColorAsState(
-                        targetValue = if (isCurrent) Color.White else Color.White.copy(alpha = 0.40f),
-                        animationSpec = tween(240),
-                        label = "lyricColor_$index"
+                    val lineAlpha by animateFloatAsState(
+                        targetValue = if (isCurrent) 1f else 0.38f,
+                        animationSpec = tween(220),
+                        label = "lyricAlpha_$index"
                     )
-                    val scale by animateFloatAsState(
-                        targetValue = if (isCurrent) 1.04f else 0.96f,
+                    val lineScale by animateFloatAsState(
+                        targetValue = if (isCurrent) 1.03f else 0.97f,
                         animationSpec = IosSpring,
                         label = "lyricScale_$index"
                     )
+                    val lineElevation by animateFloatAsState(
+                        targetValue = if (isCurrent) -3f else 0f,
+                        animationSpec = IosSpring,
+                        label = "lyricElevation_$index"
+                    )
 
-                    Text(
-                        text = line.text,
-                        color = textColor,
-                        fontSize = 21.sp,
-                        lineHeight = 30.sp,
-                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
-                        textAlign = TextAlign.Center,
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .graphicsLayer {
-                                scaleX = scale
-                                scaleY = scale
+                                scaleX = lineScale
+                                scaleY = lineScale
+                                translationY = lineElevation
+                                alpha = lineAlpha
                             }
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .clickable { onSeek(line.timeMs) }
-                            .padding(vertical = 4.dp, horizontal = 8.dp)
-                    )
+                            .padding(vertical = 6.dp, horizontal = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = line.text,
+                            color = Color.White,
+                            fontSize = 21.sp,
+                            lineHeight = 30.sp,
+                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
+                            textAlign = TextAlign.Center
+                        )
+                        if (line.words.isNotEmpty()) {
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                line.words.forEach { word ->
+                                    val wordActive = positionMs in word.startMs..word.endMs
+                                    val wordColor by animateColorAsState(
+                                        targetValue = if (wordActive) Color.White else Color.White.copy(alpha = 0.50f),
+                                        animationSpec = tween(120),
+                                        label = "wordColor"
+                                    )
+                                    val wordScale by animateFloatAsState(
+                                        targetValue = if (wordActive) 1.08f else 1f,
+                                        animationSpec = IosSpring,
+                                        label = "wordScale"
+                                    )
+                                    Text(
+                                        text = word.text + " ",
+                                        color = wordColor,
+                                        fontSize = 15.sp,
+                                        fontWeight = if (wordActive) FontWeight.Bold else FontWeight.Medium,
+                                        modifier = Modifier.graphicsLayer {
+                                            scaleX = wordScale
+                                            scaleY = wordScale
+                                            translationY = if (wordActive) -2.dp.toPx() else 0f
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
