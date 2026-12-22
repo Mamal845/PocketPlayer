@@ -11,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.EOFException
 import java.io.InputStream
 import java.io.SequenceInputStream
@@ -46,11 +47,38 @@ object MetadataLoader {
         override fun sizeOf(key: String, value: Bitmap): Int = max(1, value.byteCount / 1024)
     }
 
+    private val artworkBytesCache = object : LruCache<String, ByteArray>(2048) {
+        override fun sizeOf(key: String, value: ByteArray): Int = max(1, value.size / 1024)
+    }
+
     private val noArtworkUris: MutableSet<String> =
         Collections.synchronizedSet(HashSet())
 
     private val dominantColorCache = LruCache<String, Int>(256)
     private val lyricsCache = LruCache<String, LyricsData>(96)
+
+    fun getCachedArtworkBytes(uri: Uri): ByteArray? = artworkBytesCache.get(uri.toString())
+
+    suspend fun loadArtworkBytes(context: Context, uri: Uri): ByteArray? = withContext(Dispatchers.IO) {
+        val key = uri.toString()
+        artworkBytesCache.get(key)?.let { return@withContext it }
+        if (noArtworkUris.contains(key)) return@withContext null
+
+        val bitmap = bitmapCache.get(key) ?: decodeEmbeddedBitmap(context, uri, maxDimPx = 420)?.also { decoded ->
+            val dominant = extractDominantColor(decoded)
+            bitmapCache.put(key, decoded)
+            dominantColorCache.put(key, dominant)
+        }
+        if (bitmap == null) {
+            if (noArtworkUris.size > 512) noArtworkUris.clear()
+            noArtworkUris.add(key)
+            return@withContext null
+        }
+
+        val bytes = compressThumbnailBytes(bitmap, maxDimPx = 256)
+        artworkBytesCache.put(key, bytes)
+        bytes
+    }
 
     suspend fun loadArtwork(context: Context, uri: Uri): ArtworkData = withContext(Dispatchers.IO) {
         val key = uri.toString()
@@ -68,12 +96,34 @@ object MetadataLoader {
             val dominant = extractDominantColor(decoded)
             bitmapCache.put(key, decoded)
             dominantColorCache.put(key, dominant)
+            if (artworkBytesCache.get(key) == null) {
+                artworkBytesCache.put(key, compressThumbnailBytes(decoded, maxDimPx = 256))
+            }
             ArtworkData(decoded, Color(dominant))
         } else {
             if (noArtworkUris.size > 512) noArtworkUris.clear()
             noArtworkUris.add(key)
             ArtworkData(null, DefaultAmbient)
         }
+    }
+
+    private fun compressThumbnailBytes(source: Bitmap, maxDimPx: Int): ByteArray {
+        val w = source.width
+        val h = source.height
+        val scaled = if (w > maxDimPx || h > maxDimPx) {
+            val scale = min(maxDimPx.toFloat() / w.toFloat(), maxDimPx.toFloat() / h.toFloat())
+            val nw = max(1, (w * scale).toInt())
+            val nh = max(1, (h * scale).toInt())
+            Bitmap.createScaledBitmap(source, nw, nh, true)
+        } else {
+            source
+        }
+        val out = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 78, out)
+        if (scaled !== source) {
+            scaled.recycle()
+        }
+        return out.toByteArray()
     }
 
     suspend fun loadLyrics(context: Context, uri: Uri): LyricsData = withContext(Dispatchers.IO) {
