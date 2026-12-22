@@ -67,6 +67,11 @@ object MetadataLoader {
 
     private const val MAX_ARTWORK_BYTES = 40 * 1024
 
+    fun getCachedArtworkBytes(uri: Uri): ByteArray? {
+        val uriKey = uri.toString()
+        return artworkBytesCache.get(uriKey)
+    }
+
     fun loadArtworkSyncForProvider(context: Context, uri: Uri): Bitmap? {
         return decodeEmbeddedBitmap(context, uri, maxDimPx = 256)
     }
@@ -198,6 +203,8 @@ object MetadataLoader {
         val third = Color(dominantRgba and 0xDD8855FF.toInt())
         return listOf(dom, second, third, Color(0xFF0B1026))
     }
+
+    private fun extractDominantColor(bitmap: Bitmap): Int {
         val w = bitmap.width
         val h = bitmap.height
         if (w <= 0 || h <= 0) return 0xFF38BDF8.toInt()
@@ -233,6 +240,7 @@ object MetadataLoader {
         return bestColor
     }
 
+    private val LrcTimestampRegex = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?]""")
     private val EnhancedWordRegex = Regex("""<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>([^<]+)""")
 
     private fun parseLyricsText(raw: String?): LyricsData {

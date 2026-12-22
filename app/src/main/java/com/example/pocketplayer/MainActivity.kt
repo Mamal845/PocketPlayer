@@ -165,6 +165,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.session.MediaController
@@ -743,6 +744,8 @@ private fun PocketApp(player: Player?) {
             override fun onPlayerError(error: PlaybackException) {
                 toastMessage = "Playback error: ${error.errorCodeName.takeIf { !it.isNullOrBlank() } ?: "Unknown"}"
             }
+
+            override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
             }
 
