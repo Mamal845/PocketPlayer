@@ -1895,24 +1895,27 @@ private fun MiniPlayerCard(
 ) {
     val miniInteraction = remember { MutableInteractionSource() }
     val cardShape = RoundedCornerShape(22.dp)
-    val rimBrush = Brush.linearGradient(
-        colors = listOf(
-            Color.White.copy(alpha = 0.34f),
-            Color.White.copy(alpha = 0.10f),
-            Color.White.copy(alpha = 0.24f)
-        ),
-        start = Offset.Zero,
-        end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
-    )
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .liquidClickable(interactionSource = miniInteraction, shape = cardShape, type = LiquidType.CARD, onClick = onOpen)
             .clip(cardShape)
-            .background(Color(0xB8101014))
+            .background(Color(0xD8101015))
             .background(Color.White.copy(alpha = 0.06f))
-            .border(width = 0.8.dp, brush = rimBrush, shape = cardShape)
+            .border(
+                width = 0.8.dp,
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.34f),
+                        Color.White.copy(alpha = 0.10f),
+                        Color.White.copy(alpha = 0.24f)
+                    ),
+                    start = Offset.Zero,
+                    end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
+                ),
+                shape = cardShape
+            )
     ) {
         Row(
             modifier = Modifier
@@ -2033,7 +2036,22 @@ private fun LiquidGlassNavBar(
         modifier = Modifier
             .fillMaxWidth()
             .height(60.dp)
-            .liquidGlass(shape = PillShape)
+            .clip(PillShape)
+            .background(Color(0xD8101015))
+            .background(Color.White.copy(alpha = 0.06f))
+            .border(
+                width = 0.8.dp,
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.34f),
+                        Color.White.copy(alpha = 0.10f),
+                        Color.White.copy(alpha = 0.24f)
+                    ),
+                    start = Offset.Zero,
+                    end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
+                ),
+                shape = PillShape
+            )
             .padding(4.dp)
     ) {
         val tabWidth = maxWidth / items.size
@@ -2048,7 +2066,13 @@ private fun LiquidGlassNavBar(
                 .offset(x = pillOffset)
                 .width(tabWidth)
                 .fillMaxHeight()
-                .liquidGlass(shape = PillShape, tintColor = AccentSky)
+                .clip(PillShape)
+                .background(Color.White.copy(alpha = 0.06f))
+                .border(
+                    width = 0.8.dp,
+                    color = Color.White.copy(alpha = 0.18f),
+                    shape = PillShape
+                )
         )
 
         Row(modifier = Modifier.fillMaxSize()) {
@@ -2133,10 +2157,10 @@ private fun FullPlayerOverlay(
     )
 
     val palette = artwork?.palette?.takeIf { it.isNotEmpty() }
-        ?: listOf(Color(0xFF0B1026), Color(0xFF172554), Color(0xFF0F3D4A))
-    val bgTop by animateColorAsState(palette[0], tween(900), label = "fullBgTop")
-    val bgMid by animateColorAsState(palette.getOrElse(1) { palette[0] }, tween(900), label = "fullBgMid")
-    val bgEnd by animateColorAsState(palette.getOrElse(2) { palette[0] }, tween(900), label = "fullBgEnd")
+        ?: listOf(Color(0xFF14141C), Color(0xFF101015), Color(0xFF0B0B10))
+    val bgTop by animateColorAsState(palette[0], tween(750), label = "fullBgTop")
+    val bgMid by animateColorAsState(palette.getOrElse(1) { palette[0] }, tween(750), label = "fullBgMid")
+    val bgEnd by animateColorAsState(palette.getOrElse(2) { palette[0] }, tween(750), label = "fullBgEnd")
     val infiniteTransition = rememberInfiniteTransition(label = "nowPlayingOrbs")
     val orbPhase by infiniteTransition.animateFloat(
         initialValue = 0f,
@@ -2759,45 +2783,43 @@ private fun FullPlayerLyricsView(
                             .padding(vertical = 6.dp, horizontal = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text(
-                            text = line.text,
-                            color = Color.White,
-                            fontSize = 21.sp,
-                            lineHeight = 30.sp,
-                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
-                            textAlign = TextAlign.Center
-                        )
-                        if (line.words.isNotEmpty()) {
-                            Spacer(Modifier.height(6.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                line.words.forEach { word ->
-                                    val wordActive = positionMs in word.startMs..word.endMs
-                                    val wordColor by animateColorAsState(
-                                        targetValue = if (wordActive) Color.White else Color.White.copy(alpha = 0.50f),
-                                        animationSpec = tween(120),
-                                        label = "wordColor"
-                                    )
-                                    val wordScale by animateFloatAsState(
-                                        targetValue = if (wordActive) 1.08f else 1f,
-                                        animationSpec = IosSpring,
-                                        label = "wordScale"
-                                    )
-                                    Text(
-                                        text = word.text + " ",
-                                        color = wordColor,
-                                        fontSize = 15.sp,
-                                        fontWeight = if (wordActive) FontWeight.Bold else FontWeight.Medium,
-                                        modifier = Modifier.graphicsLayer {
-                                            scaleX = wordScale
-                                            scaleY = wordScale
-                                            translationY = if (wordActive) -2.dp.toPx() else 0f
-                                        }
-                                    )
-                                }
+                        val displayWords = line.words.ifEmpty {
+                            line.text.split(Regex("\\s+")).filter { it.isNotBlank() }.map {
+                                LyricWord(line.timeMs, line.timeMs + 3000L, it)
+                            }
+                        }
+                        FlowRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            displayWords.forEach { word ->
+                                val wordActive = positionMs in word.startMs..word.endMs
+                                val wordColor by animateColorAsState(
+                                    targetValue = if (wordActive) Color.White else Color.White.copy(alpha = if (isCurrent) 0.85f else 0.45f),
+                                    animationSpec = tween(120),
+                                    label = "wordColor"
+                                )
+                                val wordScale by animateFloatAsState(
+                                    targetValue = if (wordActive) 1.08f else 1f,
+                                    animationSpec = IosSpring,
+                                    label = "wordScale"
+                                )
+                                Text(
+                                    text = word.text,
+                                    color = wordColor,
+                                    fontSize = 19.sp,
+                                    fontWeight = if (wordActive) FontWeight.Bold else if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
+                                    softWrap = false,
+                                    maxLines = 1,
+                                    modifier = Modifier.graphicsLayer {
+                                        scaleX = wordScale
+                                        scaleY = wordScale
+                                        translationY = if (wordActive) -2.dp.toPx() else 0f
+                                    }
+                                )
                             }
                         }
                     }
@@ -3096,8 +3118,7 @@ private fun QueueSheetOverlay(
 
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier
-                            .fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth(),
                         userScrollEnabled = draggedItemIndex == null,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         contentPadding = PaddingValues(bottom = 12.dp)
@@ -3108,39 +3129,32 @@ private fun QueueSheetOverlay(
                         ) { listIndex, (actualIndex, entry) ->
                             val synced = tracks.firstOrNull { it.id == entry.track.id } ?: entry.track
                             val isBeingDragged = draggedItemIndex == listIndex
-                            val dismissState = rememberSwipeToDismissBoxState(
-                                confirmValueChange = { value ->
-                                    if (value == SwipeToDismissBoxValue.StartToEnd || value == SwipeToDismissBoxValue.EndToStart) {
-                                        onRemoveItem(actualIndex)
-                                        true
-                                    } else {
-                                        false
-                                    }
-                                }
-                            )
+                            val offsetX = remember { Animatable(0f) }
+                            val scope = rememberCoroutineScope()
+                            val thresholdPx = with(LocalDensity.current) { 110.dp.toPx() }
+                            val swipeProgress = (kotlin.math.abs(offsetX.value) / thresholdPx).coerceIn(0f, 1f)
 
-                            SwipeToDismissBox(
-                                state = dismissState,
-                                backgroundContent = {
-                                    val direction = dismissState.dismissDirection
-                                    val progress = dismissState.progress.coerceIn(0f, 1f)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .animateItem()
+                                    .zIndex(if (isBeingDragged || kotlin.math.abs(offsetX.value) > 1f) 2f else 1f)
+                            ) {
+                                if (kotlin.math.abs(offsetX.value) > 1f) {
                                     Box(
                                         modifier = Modifier
-                                            .fillMaxSize()
+                                            .matchParentSize()
                                             .clip(RoundedCornerShape(16.dp))
                                             .background(Color.Transparent)
                                             .padding(horizontal = 16.dp),
-                                        contentAlignment = when (direction) {
-                                            SwipeToDismissBoxValue.StartToEnd -> Alignment.CenterStart
-                                            else -> Alignment.CenterEnd
-                                        }
+                                        contentAlignment = if (offsetX.value > 0f) Alignment.CenterStart else Alignment.CenterEnd
                                     ) {
                                         Row(
                                             modifier = Modifier
                                                 .graphicsLayer {
-                                                    scaleX = (0.7f + 0.3f * progress).coerceIn(0.7f, 1f)
-                                                    scaleY = (0.7f + 0.3f * progress).coerceIn(0.7f, 1f)
-                                                    alpha = progress.coerceIn(0f, 1f)
+                                                    scaleX = (0.7f + 0.3f * swipeProgress).coerceIn(0.7f, 1f)
+                                                    scaleY = (0.7f + 0.3f * swipeProgress).coerceIn(0.7f, 1f)
+                                                    alpha = swipeProgress.coerceIn(0f, 1f)
                                                 }
                                                 .glassSurface(shape = RoundedCornerShape(16.dp), active = true)
                                                 .padding(horizontal = 14.dp, vertical = 8.dp),
@@ -3161,113 +3175,137 @@ private fun QueueSheetOverlay(
                                             )
                                         }
                                     }
-                                },
-                                content = {
-                                    val queueRowInteraction = remember { MutableInteractionSource() }
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .animateItem()
-                                            .zIndex(if (isBeingDragged) 2f else 1f)
-                                            .graphicsLayer {
-                                                translationY = if (isBeingDragged) dragOffsetY else 0f
-                                                scaleX = if (isBeingDragged) 1.03f else 1f
-                                                scaleY = if (isBeingDragged) 1.03f else 1f
-                                                shadowElevation = if (isBeingDragged) 12.dp.toPx() else 0f
-                                            }
-                                            .liquidClickable(interactionSource = queueRowInteraction, shape = RoundedCornerShape(16.dp), type = LiquidType.ROW, onClick = { onSelectIndex(actualIndex) })
-                                            .glassSurface(RoundedCornerShape(16.dp), active = isBeingDragged)
-                                            .padding(start = 10.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        TrackArtwork(
-                                            uri = synced.uri,
-                                            size = 36.dp,
-                                            corner = 10.dp
-                                        )
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = synced.title,
-                                                color = Color.White,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.Medium,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = "${synced.artist} · ${formatDuration(synced.durationMs)}",
-                                                color = Color.White.copy(alpha = 0.54f),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .size(44.dp)
-                                                .pointerInput(entry.uid) {
-                                                    detectDragGestures(
-                                                        onDragStart = {
-                                                            draggedItemIndex = listIndex
-                                                            dragStartIndex = listIndex
-                                                            dragOffsetY = 0f
-                                                        },
-                                                        onDrag = { change, dragAmount ->
-                                                            change.consume()
-                                                            dragOffsetY += dragAmount.y
-                                                            val currentIdx = draggedItemIndex ?: return@detectDragGestures
-                                                            val itemsList = currentUpNextIndexed
-                                                            val rawTarget = currentIdx + (dragOffsetY / itemHeightPx).toInt()
-                                                            val targetIdx = rawTarget.coerceIn(0, itemsList.lastIndex)
-                                                            if (targetIdx != currentIdx) {
-                                                                val sourceActual = itemsList[currentIdx].first
-                                                                val targetActual = itemsList[targetIdx].first
-                                                                onMoveItem(sourceActual, targetActual)
-                                                                draggedItemIndex = targetIdx
-                                                                dragOffsetY %= itemHeightPx
-                                                            }
-                                                        },
-                                                        onDragEnd = {
-                                                            val start = dragStartIndex
-                                                            val current = draggedItemIndex
-                                                            if (start != null && current != null && start != current) {
-                                                                val itemsList = currentUpNextIndexed
-                                                                if (start in itemsList.indices && current in itemsList.indices) {
-                                                                    onMoveItem(itemsList[start].first, itemsList[current].first)
-                                                                }
-                                                            }
-                                                            draggedItemIndex = null
-                                                            dragStartIndex = null
-                                                            dragOffsetY = 0f
-                                                        },
-                                                        onDragCancel = {
-                                                            val start = dragStartIndex
-                                                            val current = draggedItemIndex
-                                                            if (start != null && current != null && start != current) {
-                                                                val itemsList = currentUpNextIndexed
-                                                                if (start in itemsList.indices && current in itemsList.indices) {
-                                                                    onMoveItem(itemsList[current].first, itemsList[start].first)
-                                                                }
-                                                            }
-                                                            draggedItemIndex = null
-                                                            dragStartIndex = null
-                                                            dragOffsetY = 0f
-                                                        }
-                                                    )
+                                }
+
+                                val queueRowInteraction = remember { MutableInteractionSource() }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .offset { IntOffset(offsetX.value.toInt(), 0) }
+                                        .pointerInput(entry.uid) {
+                                            detectHorizontalDragGestures(
+                                                onHorizontalDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    scope.launch {
+                                                        offsetX.snapTo(offsetX.value + dragAmount)
+                                                    }
                                                 },
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.DragHandle,
-                                                contentDescription = "Reorder",
-                                                tint = Color.White.copy(alpha = 0.65f),
-                                                modifier = Modifier.size(22.dp)
+                                                onDragEnd = {
+                                                    scope.launch {
+                                                        if (kotlin.math.abs(offsetX.value) > thresholdPx) {
+                                                            val targetOffset = if (offsetX.value > 0f) 1000f else -1000f
+                                                            offsetX.animateTo(targetOffset, tween(180))
+                                                            onRemoveItem(actualIndex)
+                                                        } else {
+                                                            offsetX.animateTo(0f, IosSpring)
+                                                        }
+                                                    }
+                                                },
+                                                onDragCancel = {
+                                                    scope.launch {
+                                                        offsetX.animateTo(0f, IosSpring)
+                                                    }
+                                                }
                                             )
                                         }
+                                        .graphicsLayer {
+                                            translationY = if (isBeingDragged) dragOffsetY else 0f
+                                            scaleX = if (isBeingDragged) 1.03f else 1f
+                                            scaleY = if (isBeingDragged) 1.03f else 1f
+                                            shadowElevation = if (isBeingDragged) 12.dp.toPx() else 0f
+                                        }
+                                        .liquidClickable(interactionSource = queueRowInteraction, shape = RoundedCornerShape(16.dp), type = LiquidType.ROW, onClick = { onSelectIndex(actualIndex) })
+                                        .glassSurface(RoundedCornerShape(16.dp), active = isBeingDragged)
+                                        .padding(start = 10.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    TrackArtwork(
+                                        uri = synced.uri,
+                                        size = 36.dp,
+                                        corner = 10.dp
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = synced.title,
+                                            color = Color.White,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${synced.artist} · ${formatDuration(synced.durationMs)}",
+                                            color = Color.White.copy(alpha = 0.54f),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .pointerInput(entry.uid) {
+                                                detectDragGestures(
+                                                    onDragStart = {
+                                                        draggedItemIndex = listIndex
+                                                        dragStartIndex = listIndex
+                                                        dragOffsetY = 0f
+                                                    },
+                                                    onDrag = { change, dragAmount ->
+                                                        change.consume()
+                                                        dragOffsetY += dragAmount.y
+                                                        val currentIdx = draggedItemIndex ?: return@detectDragGestures
+                                                        val itemsList = currentUpNextIndexed
+                                                        val rawTarget = currentIdx + (dragOffsetY / itemHeightPx).toInt()
+                                                        val targetIdx = rawTarget.coerceIn(0, itemsList.lastIndex)
+                                                        if (targetIdx != currentIdx) {
+                                                            val sourceActual = itemsList[currentIdx].first
+                                                            val targetActual = itemsList[targetIdx].first
+                                                            onMoveItem(sourceActual, targetActual)
+                                                            draggedItemIndex = targetIdx
+                                                            dragOffsetY %= itemHeightPx
+                                                        }
+                                                    },
+                                                    onDragEnd = {
+                                                        val start = dragStartIndex
+                                                        val current = draggedItemIndex
+                                                        if (start != null && current != null && start != current) {
+                                                            val itemsList = currentUpNextIndexed
+                                                            if (start in itemsList.indices && current in itemsList.indices) {
+                                                                onMoveItem(itemsList[start].first, itemsList[current].first)
+                                                            }
+                                                        }
+                                                        draggedItemIndex = null
+                                                        dragStartIndex = null
+                                                        dragOffsetY = 0f
+                                                    },
+                                                    onDragCancel = {
+                                                        val start = dragStartIndex
+                                                        val current = draggedItemIndex
+                                                        if (start != null && current != null && start != current) {
+                                                            val itemsList = currentUpNextIndexed
+                                                            if (start in itemsList.indices && current in itemsList.indices) {
+                                                                onMoveItem(itemsList[current].first, itemsList[start].first)
+                                                            }
+                                                        }
+                                                        draggedItemIndex = null
+                                                        dragStartIndex = null
+                                                        dragOffsetY = 0f
+                                                    }
+                                                )
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DragHandle,
+                                            contentDescription = "Reorder",
+                                            tint = Color.White.copy(alpha = 0.65f),
+                                            modifier = Modifier.size(22.dp)
+                                        )
                                     }
                                 }
-                            )
+                            }
                         }
                     }
                 }

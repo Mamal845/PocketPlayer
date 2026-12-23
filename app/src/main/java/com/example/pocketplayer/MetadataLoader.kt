@@ -63,6 +63,7 @@ object MetadataLoader {
         Collections.synchronizedSet(HashSet())
 
     private val dominantColorCache = LruCache<String, Int>(256)
+    private val paletteCache = LruCache<String, List<Color>>(256)
     private val lyricsCache = LruCache<String, LyricsData>(96)
 
     private const val MAX_ARTWORK_BYTES = 40 * 1024
@@ -112,11 +113,14 @@ object MetadataLoader {
         val sizeKey = "$uriKey#$maxDimPx"
         bitmapCache.get(sizeKey)?.let { cached ->
             val colorInt = dominantColorCache.get(uriKey)
-            val color = if (colorInt != null) Color(colorInt) else DefaultAmbient
-            return@withContext ArtworkData(cached, color, listOf(color, DefaultAmbient, Color(0xFF0B1026)))
+            val color = if (colorInt != null) Color(colorInt) else Color(0xFF14141C)
+            val palette = paletteCache.get(uriKey) ?: extractArtworkPalette(cached, colorInt ?: 0xFF14141C.toInt()).also {
+                paletteCache.put(uriKey, it)
+            }
+            return@withContext ArtworkData(cached, color, palette)
         }
         if (noArtworkUris.contains(uriKey)) {
-            return@withContext ArtworkData(null, DefaultAmbient, listOf(Color(0xFF0B1026), Color(0xFF172554), Color(0xFF0F3D4A)))
+            return@withContext ArtworkData(null, Color(0xFF0B0B10), listOf(Color(0xFF0B0B10), Color(0xFF14141C), Color(0xFF0B0B10)))
         }
 
         val decoded = decodeEmbeddedBitmap(context, uri, maxDimPx = maxDimPx)
@@ -125,7 +129,9 @@ object MetadataLoader {
                 dominantColorCache.put(uriKey, it)
             }
             bitmapCache.put(sizeKey, decoded)
-            val palette = extractArtworkPalette(decoded, dominant)
+            val palette = paletteCache.get(uriKey) ?: extractArtworkPalette(decoded, dominant).also {
+                paletteCache.put(uriKey, it)
+            }
             ArtworkData(decoded, Color(dominant), palette)
         } else {
             if (noArtworkUris.size > 512) noArtworkUris.clear()
@@ -198,96 +204,92 @@ object MetadataLoader {
     }
 
     private fun extractArtworkPalette(bitmap: Bitmap, dominantRgba: Int): List<Color> {
+        var scaled: Bitmap? = null
         return try {
-            val w = bitmap.width
-            val h = bitmap.height
-            if (w <= 0 || h <= 0) {
-                val dom = Color(dominantRgba)
-                return listOf(dom, Color(0xFF14141C), Color(0xFF0B0B10))
+            val sourceWidth = bitmap.width
+            val sourceHeight = bitmap.height
+            if (sourceWidth <= 0 || sourceHeight <= 0) {
+                return listOf(Color(0xFF14141C), Color(0xFF101015), Color(0xFF0B0B10))
             }
-
-            val scaled = if (w > 32 || h > 32) {
-                Bitmap.createScaledBitmap(bitmap, 32, 32, true)
-            } else {
-                bitmap
-            }
-
-            val sw = scaled.width
-            val sh = scaled.height
-            var topR = 0L; var topG = 0L; var topB = 0L; var topCount = 0
-            var botR = 0L; var botG = 0L; var botB = 0L; var botCount = 0
-
+            val sample = if (sourceWidth > 32 || sourceHeight > 32) {
+                Bitmap.createScaledBitmap(bitmap, 32, 32, true).also { scaled = it }
+            } else bitmap
+            val width = sample.width
+            val height = sample.height
+            val allBuckets = Array(12) { LongArray(4) }
+            val topBuckets = Array(12) { LongArray(4) }
+            val bottomBuckets = Array(12) { LongArray(4) }
+            var grayTop = 0L; var grayTopCount = 0
+            var grayBottom = 0L; var grayBottomCount = 0
             val hsv = FloatArray(3)
-            for (y in 0 until sh) {
-                for (x in 0 until sw) {
-                    val p = scaled.getPixel(x, y)
-                    val a = (p ushr 24) and 0xFF
-                    if (a < 128) continue
-                    val r = (p shr 16) and 0xFF
-                    val g = (p shr 8) and 0xFF
-                    val b = p and 0xFF
 
-                    android.graphics.Color.colorToHSV(p, hsv)
-                    val value = hsv[2]
-                    if (value < 0.08f || value > 0.96f) continue
-
-                    if (y < sh / 2) {
-                        topR += r; topG += g; topB += b; topCount++
-                    } else {
-                        botR += r; botG += g; botB += b; botCount++
+            for (y in 0 until height) for (x in 0 until width) {
+                val pixel = sample.getPixel(x, y)
+                if (((pixel ushr 24) and 0xFF) < 128) continue
+                android.graphics.Color.colorToHSV(pixel, hsv)
+                val value = hsv[2]
+                if (value <= 0.06f) continue
+                val top = y < height / 2
+                if (hsv[1] < 0.18f) {
+                    if (value < 0.98f) {
+                        if (top) { grayTop += (value * 255f).toInt(); grayTopCount++ }
+                        else { grayBottom += (value * 255f).toInt(); grayBottomCount++ }
                     }
+                    continue
+                }
+                if (value > 0.98f) continue
+                val bucket = ((hsv[0] / 360f) * 12).toInt().coerceIn(0, 11)
+                val r = (pixel ushr 16) and 0xFF
+                val g = (pixel ushr 8) and 0xFF
+                val b = pixel and 0xFF
+                for (target in arrayOf(allBuckets[bucket], if (top) topBuckets[bucket] else bottomBuckets[bucket])) {
+                    target[0] += r; target[1] += g; target[2] += b; target[3]++
                 }
             }
 
-            if (scaled !== bitmap) {
-                scaled.recycle()
+            fun bucketColor(buckets: Array<LongArray>): Color? {
+                val winner = buckets.maxByOrNull { it[3] } ?: return null
+                if (winner[3] == 0L) return null
+                val rgb = intArrayOf((winner[0] / winner[3]).toInt(), (winner[1] / winner[3]).toInt(), (winner[2] / winner[3]).toInt())
+                val colorHsv = FloatArray(3)
+                android.graphics.Color.RGBToHSV(rgb[0], rgb[1], rgb[2], colorHsv)
+                colorHsv[2] = colorHsv[2].coerceIn(0.16f, 0.58f)
+                return Color(android.graphics.Color.HSVToColor(colorHsv))
             }
 
-            val dominant = Color(dominantRgba)
-            val topColor = if (topCount > 0) Color(topR.toInt() / topCount, topG.toInt() / topCount, topB.toInt() / topCount) else dominant
-            val botColor = if (botCount > 0) Color(botR.toInt() / botCount, botG.toInt() / botCount, botB.toInt() / botCount) else Color(0xFF14141C)
-
-            listOf(dominant, topColor, botColor)
+            val globalColor = bucketColor(allBuckets)
+            if (globalColor != null) {
+                listOf(globalColor, bucketColor(topBuckets) ?: globalColor, bucketColor(bottomBuckets) ?: globalColor)
+            } else {
+                fun neutralTone(sum: Long, count: Int, fallback: Int): Color {
+                    val value = if (count > 0) (sum / count / 255f).coerceIn(0.14f, 0.58f) else fallback / 255f
+                    return Color(android.graphics.Color.rgb((value * 255).toInt(), (value * 255).toInt(), (value * 255).toInt()))
+                }
+                listOf(
+                    neutralTone(grayTop + grayBottom, grayTopCount + grayBottomCount, 48),
+                    neutralTone(grayTop, grayTopCount, 36),
+                    neutralTone(grayBottom, grayBottomCount, 24)
+                )
+            }
         } catch (_: Throwable) {
-            val dom = Color(dominantRgba)
-            listOf(dom, Color(0xFF14141C), Color(0xFF0B0B10))
+            val neutral = Color(0xFF14141C)
+            listOf(neutral, Color(0xFF101015), Color(0xFF0B0B10))
+        } finally {
+            scaled?.takeIf { it !== bitmap }?.let { if (!it.isRecycled) it.recycle() }
         }
     }
 
     private fun extractDominantColor(bitmap: Bitmap): Int {
-        val w = bitmap.width
-        val h = bitmap.height
-        if (w <= 0 || h <= 0) return 0xFF38BDF8.toInt()
-
-        val stepX = max(1, w / 12)
-        val stepY = max(1, h / 12)
-        var bestScore = -1f
-        var bestColor = 0xFF38BDF8.toInt()
-        val hsv = FloatArray(3)
-
-        var y = stepY / 2
-        while (y < h) {
-            var x = stepX / 2
-            while (x < w) {
-                val pixel = bitmap.getPixel(x, y)
-                val alpha = (pixel ushr 24) and 0xFF
-                if (alpha >= 180) {
-                    android.graphics.Color.colorToHSV(pixel, hsv)
-                    val sat = hsv[1]
-                    val value = hsv[2]
-                    if (value in 0.16f..0.94f && sat > 0.15f) {
-                        val score = sat * 1.4f + (1f - kotlin.math.abs(value - 0.55f)) * 0.6f
-                        if (score > bestScore) {
-                            bestScore = score
-                            bestColor = pixel or 0xFF000000.toInt()
-                        }
-                    }
-                }
-                x += stepX
-            }
-            y += stepY
+        return try {
+            val color = extractArtworkPalette(bitmap, 0xFF14141C.toInt()).first
+            android.graphics.Color.rgb(
+                (color.red * 255f).toInt().coerceIn(0, 255),
+                (color.green * 255f).toInt().coerceIn(0, 255),
+                (color.blue * 255f).toInt().coerceIn(0, 255)
+            )
+        } catch (_: Throwable) {
+            0xFF14141C.toInt()
         }
-        return bestColor
     }
 
     private val LrcTimestampRegex = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?]""")
