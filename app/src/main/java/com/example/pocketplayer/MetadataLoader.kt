@@ -281,7 +281,7 @@ object MetadataLoader {
 
     private fun extractDominantColor(bitmap: Bitmap): Int {
         return try {
-            val color = extractArtworkPalette(bitmap, 0xFF14141C.toInt()).first
+            val color = extractArtworkPalette(bitmap, 0xFF14141C.toInt()).first()
             android.graphics.Color.rgb(
                 (color.red * 255f).toInt().coerceIn(0, 255),
                 (color.green * 255f).toInt().coerceIn(0, 255),
