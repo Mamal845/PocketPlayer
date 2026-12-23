@@ -79,6 +79,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -143,6 +145,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -269,7 +272,7 @@ private fun Modifier.glassSurface(
     active: Boolean = false,
     tintColor: Color = AccentSky
 ): Modifier {
-    val fillModifier = if (frosted) {
+    val fillModifier = background(Color(0xE60C0C10)).then(if (frosted) {
         background(FrostedFill).background(
             Brush.linearGradient(
                 listOf(
@@ -289,14 +292,15 @@ private fun Modifier.glassSurface(
         )
     } else {
         background(
-            Brush.linearGradient(
+            Brush.verticalGradient(
                 listOf(
-                    Color.White.copy(alpha = 0.075f),
-                    Color.White.copy(alpha = 0.025f)
+                    Color.White.copy(alpha = 0.10f),
+                    Color.White.copy(alpha = 0.025f),
+                    Color.White.copy(alpha = 0.04f)
                 )
             )
         )
-    }
+    })
 
     val rimBrush = if (active) {
         Brush.linearGradient(
@@ -318,7 +322,38 @@ private fun Modifier.glassSurface(
 
     return clip(shape)
         .then(fillModifier)
+        .drawWithContent {
+            drawContent()
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color.White.copy(alpha = 0.09f), Color.Transparent, Color.White.copy(alpha = 0.015f))
+                ),
+                size = size
+            )
+        }
         .border(width = 0.75.dp, brush = rimBrush, shape = shape)
+}
+
+@Composable
+private fun LiquidGlassSurface(
+    modifier: Modifier = Modifier,
+    shape: Shape = CardShape,
+    content: @Composable () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .glassSurface(shape = shape, frosted = true)
+            .drawWithContent {
+                drawContent()
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(Color.White.copy(alpha = 0.10f), Color.Transparent, Color.White.copy(alpha = 0.02f))
+                    )
+                )
+            }
+    ) {
+        content()
+    }
 }
 
 private enum class LiquidType {
@@ -892,6 +927,38 @@ private fun PocketApp(player: Player?) {
         }
     }
 
+    val homeListState = rememberLazyListState()
+    val libraryListState = rememberLazyListState()
+    val searchListState = rememberLazyListState()
+
+    val activeScrollState = when (tab) {
+        0 -> homeListState
+        1 -> libraryListState
+        else -> searchListState
+    }
+
+    var isScrollingDown by remember { mutableStateOf(false) }
+    var previousScrollIndex by remember { mutableIntStateOf(0) }
+    var previousScrollOffset by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(activeScrollState.firstVisibleItemIndex, activeScrollState.firstVisibleItemScrollOffset) {
+        val currentIndex = activeScrollState.firstVisibleItemIndex
+        val currentOffset = activeScrollState.firstVisibleItemScrollOffset
+        if (currentIndex > previousScrollIndex) {
+            isScrollingDown = true
+        } else if (currentIndex < previousScrollIndex) {
+            isScrollingDown = false
+        } else {
+            if (currentOffset > previousScrollOffset + 15) {
+                isScrollingDown = true
+            } else if (currentOffset < previousScrollOffset - 15) {
+                isScrollingDown = false
+            }
+        }
+        previousScrollIndex = currentIndex
+        previousScrollOffset = currentOffset
+    }
+
     val navInsetBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val listBottomPadding = navInsetBottom + if (currentTrack != null) 192.dp else 112.dp
 
@@ -946,6 +1013,7 @@ private fun PocketApp(player: Player?) {
                             currentTrackId = currentTrackId,
                             isPlaying = isPlaying,
                             bottomPadding = listBottomPadding,
+                            listState = homeListState,
                             onScan = ::scanNow,
                             onPick = { picker.launch(arrayOf("audio/*")) },
                             onPlay = { playFromList(tracks, it) },
@@ -959,6 +1027,7 @@ private fun PocketApp(player: Player?) {
                             currentTrackId = currentTrackId,
                             isPlaying = isPlaying,
                             bottomPadding = listBottomPadding,
+                            listState = libraryListState,
                             onPlay = { visibleList, track -> playFromList(visibleList, track) },
                             onToggleLike = ::toggleLike,
                             onPlayNext = ::playNextFromQueue,
@@ -976,6 +1045,7 @@ private fun PocketApp(player: Player?) {
                                 currentTrackId = currentTrackId,
                                 isPlaying = isPlaying,
                                 bottomPadding = listBottomPadding,
+                                listState = searchListState,
                                 onPlay = { playFromList(filtered, it) },
                                 onToggleLike = ::toggleLike,
                                 onPlayNext = ::playNextFromQueue,
@@ -990,53 +1060,99 @@ private fun PocketApp(player: Player?) {
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                Color(0xCC030916),
-                                Color(0xEE020712)
-                            )
-                        )
-                    )
                     .navigationBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    AnimatedVisibility(
-                        visible = currentTrack != null && !fullPlayerOpen,
-                        enter = slideInVertically(
-                            animationSpec = IosSpringOffset,
-                            initialOffsetY = { it }
-                        ) + fadeIn(tween(200)),
-                        exit = slideOutVertically(
-                            animationSpec = IosSpringOffset,
-                            targetOffsetY = { it }
-                        ) + fadeOut(tween(150))
+                if (isScrollingDown && currentTrack != null && !fullPlayerOpen) {
+                    // Collapsed dock: MiniPlayer beside single active-tab button in one row
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        currentTrack?.let { track ->
-                            val effectiveDuration = durationMs.takeIf { it > 0L } ?: track.durationMs.coerceAtLeast(1L)
-                            val progress = (positionMs.toFloat() / effectiveDuration.toFloat()).coerceIn(0f, 1f)
-                            MiniPlayerCard(
-                                track = track,
-                                isPlaying = isPlaying,
-                                progress = progress,
-                                ambientColor = ambientColor,
-                                onOpen = { fullPlayerOpen = true },
-                                onOpenQueue = { queueSheetOpen = true },
-                                onTogglePlay = ::togglePlayPause,
-                                onNext = ::skipNext
+                        val activeTabInteraction = remember { MutableInteractionSource() }
+                        val activeTabName = when (tab) {
+                            0 -> "Home"
+                            1 -> "Library"
+                            else -> "Search"
+                        }
+                        val activeTabIcon = when (tab) {
+                            0 -> Icons.Rounded.Home
+                            1 -> Icons.Rounded.LibraryMusic
+                            else -> Icons.Rounded.Search
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(56.dp)
+                                .liquidClickable(interactionSource = activeTabInteraction, shape = CircleShape, type = LiquidType.ICON, onClick = {
+                                    tab = (tab + 1) % 3
+                                })
+                                .glassSurface(shape = CircleShape, active = true),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = activeTabIcon,
+                                contentDescription = activeTabName,
+                                tint = AccentSky,
+                                modifier = Modifier.size(24.dp)
                             )
                         }
-                    }
 
-                    LiquidGlassNavBar(
-                        selectedTab = tab,
-                        onSelectTab = { tab = it }
-                    )
+                        Box(modifier = Modifier.weight(1f)) {
+                            currentTrack?.let { track ->
+                                val effectiveDuration = durationMs.takeIf { it > 0L } ?: track.durationMs.coerceAtLeast(1L)
+                                val progress = (positionMs.toFloat() / effectiveDuration.toFloat()).coerceIn(0f, 1f)
+                                MiniPlayerCard(
+                                    track = track,
+                                    isPlaying = isPlaying,
+                                    progress = progress,
+                                    ambientColor = ambientColor,
+                                    onOpen = { fullPlayerOpen = true },
+                                    onOpenQueue = { queueSheetOpen = true },
+                                    onTogglePlay = ::togglePlayPause,
+                                    onNext = ::skipNext
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    // Expanded dock: Stacked MiniPlayer and Nav
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        AnimatedVisibility(
+                            visible = currentTrack != null && !fullPlayerOpen,
+                            enter = slideInVertically(
+                                animationSpec = IosSpringOffset,
+                                initialOffsetY = { it }
+                            ) + fadeIn(tween(200)),
+                            exit = slideOutVertically(
+                                animationSpec = IosSpringOffset,
+                                targetOffsetY = { it }
+                            ) + fadeOut(tween(150))
+                        ) {
+                            currentTrack?.let { track ->
+                                val effectiveDuration = durationMs.takeIf { it > 0L } ?: track.durationMs.coerceAtLeast(1L)
+                                val progress = (positionMs.toFloat() / effectiveDuration.toFloat()).coerceIn(0f, 1f)
+                                MiniPlayerCard(
+                                    track = track,
+                                    isPlaying = isPlaying,
+                                    progress = progress,
+                                    ambientColor = ambientColor,
+                                    onOpen = { fullPlayerOpen = true },
+                                    onOpenQueue = { queueSheetOpen = true },
+                                    onTogglePlay = ::togglePlayPause,
+                                    onNext = ::skipNext
+                                )
+                            }
+                        }
+
+                        LiquidGlassNavBar(
+                            selectedTab = tab,
+                            onSelectTab = { tab = it }
+                        )
+                    }
                 }
             }
 
@@ -1294,6 +1410,7 @@ private fun HomeTab(
     currentTrackId: Long?,
     isPlaying: Boolean,
     bottomPadding: Dp,
+    listState: LazyListState,
     onScan: () -> Unit,
     onPick: () -> Unit,
     onPlay: (AudioTrack) -> Unit,
@@ -1313,73 +1430,209 @@ private fun HomeTab(
         return
     }
 
+    val greeting = remember {
+        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        when {
+            hour < 12 -> "Good morning"
+            hour < 17 -> "Good afternoon"
+            else -> "Good evening"
+        }
+    }
+
     val quickPicks = tracks.take(6)
-    val quickRows = quickPicks.chunked(3)
+    val quickRows = quickPicks.chunked(2)
+    val keepGoingList = tracks.take(5)
+    val pickedForYou = tracks.shuffled().take(6)
+    val goTos = tracks.drop(1).take(6)
+    var selectedMood by remember { mutableStateOf("All") }
+    val moods = listOf("All", "Focus", "Chill", "Workout", "Energy", "Deep Sleep")
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        state = listState,
+        modifier = Modifier.fillMaxSize().background(Color.Black),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
         contentPadding = PaddingValues(bottom = bottomPadding)
     ) {
-        item(key = "quick_pick_header") {
-            Text(
-                text = "Quick Pick",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White.copy(alpha = 0.85f),
-                modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)
-            )
-        }
-
-        items(quickRows.size, key = { "quick_row_$it" }) { rowIdx ->
-            val rowTracks = quickRows[rowIdx]
+        // Greeting & Streak
+        item(key = "home_header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                rowTracks.forEach { track ->
-                    val isActive = track.id == currentTrackId
-                    QuickPickTile(
-                        track = track,
-                        isActive = isActive,
-                        isPlaying = isActive && isPlaying,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onPlay(track) }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = greeting,
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    Text(
+                        text = "Ready for your sound journey",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.55f)
                     )
                 }
-                repeat(3 - rowTracks.size) {
-                    Spacer(Modifier.weight(1f))
+                Box(
+                    modifier = Modifier
+                        .glassSurface(shape = PillShape, active = true, tintColor = Color(0xFFFF7A00))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(text = "🔥", fontSize = 14.sp)
+                        Text(
+                            text = "5 day streak",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         }
 
-        item(key = "all_tracks_header") {
-            Text(
-                text = "Songs",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White.copy(alpha = 0.85f),
-                modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)
-            )
+        // Mood Chips
+        item(key = "mood_chips") {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(horizontal = 2.dp)
+            ) {
+                items(moods.size, key = { "mood_$it" }) { idx ->
+                    val mood = moods[idx]
+                    val selected = selectedMood == mood
+                    val moodInteraction = remember { MutableInteractionSource() }
+                    Box(
+                        modifier = Modifier
+                            .liquidClickable(interactionSource = moodInteraction, shape = PillShape, type = LiquidType.CARD, onClick = { selectedMood = mood })
+                            .glassSurface(shape = PillShape, active = selected)
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = mood,
+                            color = if (selected) AccentSky else Color.White.copy(alpha = 0.78f),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
         }
 
-        items(tracks, key = { it.id }) { track ->
-            val isActive = track.id == currentTrackId
-            TrackRowCard(
-                track = track,
-                isActive = isActive,
-                isPlaying = isActive && isPlaying,
-                onPlay = { onPlay(track) },
-                onToggleLike = { onToggleLike(track) },
-                onPlayNext = { onPlayNext(track) },
-                onAddToQueue = { onAddToQueue(track) }
-            )
+        // 2x3 Quick Pick Cards (Cover flush left, title right)
+        item(key = "quick_pick_section") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Quick Picks",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    quickRows.forEach { rowTracks ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            rowTracks.forEach { track ->
+                                val isActive = track.id == currentTrackId
+                                QuickPickTileFlush(
+                                    track = track,
+                                    isActive = isActive,
+                                    isPlaying = isActive && isPlaying,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { onPlay(track) }
+                                )
+                            }
+                            if (rowTracks.size == 1) {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Portrait "Keep going" cards with bottom tinted scrim + Play button
+        item(key = "keep_going_section") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Keep Going",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(keepGoingList, key = { "keep_${it.id}" }) { track ->
+                        KeepGoingCard(
+                            track = track,
+                            isActive = track.id == currentTrackId,
+                            isPlaying = track.id == currentTrackId && isPlaying,
+                            onClick = { onPlay(track) }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Ranked "Picked for you" list
+        item(key = "picked_for_you_section") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Picked For You",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    pickedForYou.forEachIndexed { index, track ->
+                        val isActive = track.id == currentTrackId
+                        RankedTrackRow(
+                            rank = index + 1,
+                            track = track,
+                            isActive = isActive,
+                            isPlaying = isActive && isPlaying,
+                            onPlay = { onPlay(track) },
+                            onToggleLike = { onToggleLike(track) }
+                        )
+                    }
+                }
+            }
+        }
+
+        // "Your go-tos" horizontal row
+        item(key = "go_tos_section") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Your Go-Tos",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(goTos, key = { "goto_${it.id}" }) { track ->
+                        GoToTile(
+                            track = track,
+                            isActive = track.id == currentTrackId,
+                            isPlaying = track.id == currentTrackId && isPlaying,
+                            onClick = { onPlay(track) }
+                        )
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun QuickPickTile(
+private fun QuickPickTileFlush(
     track: AudioTrack,
     isActive: Boolean,
     isPlaying: Boolean,
@@ -1387,40 +1640,30 @@ private fun QuickPickTile(
     onClick: () -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    Column(
+    Row(
         modifier = modifier
-            .liquidClickable(interactionSource = interactionSource, shape = RoundedCornerShape(18.dp), type = LiquidType.CARD, onClick = onClick)
-            .glassSurface(shape = RoundedCornerShape(18.dp), active = isActive)
-            .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .liquidClickable(interactionSource = interactionSource, shape = RoundedCornerShape(16.dp), type = LiquidType.CARD, onClick = onClick)
+            .glassSurface(shape = RoundedCornerShape(16.dp), active = isActive)
+            .padding(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Top
+        TrackArtwork(
+            uri = track.uri,
+            size = 46.dp,
+            corner = 12.dp,
+            isActive = isActive,
+            isPlaying = isPlaying,
+            showEqualizerOverlay = isActive
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            TrackArtwork(
-                uri = track.uri,
-                size = 38.dp,
-                corner = 11.dp,
-                isActive = isActive,
-                isPlaying = isPlaying,
-                showEqualizerOverlay = isActive
-            )
-            Text(
-                text = track.format,
-                color = if (isActive) AccentSky else Color.White.copy(alpha = 0.52f),
-                fontSize = 9.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.4.sp,
-                maxLines = 1
-            )
-        }
-        Column {
             Text(
                 text = track.title,
                 color = if (isActive) AccentSky else Color.White,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -1437,11 +1680,177 @@ private fun QuickPickTile(
 }
 
 @Composable
+private fun KeepGoingCard(
+    track: AudioTrack,
+    isActive: Boolean,
+    isPlaying: Boolean,
+    onClick: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    Box(
+        modifier = Modifier
+            .width(130.dp)
+            .height(180.dp)
+            .liquidClickable(interactionSource = interactionSource, shape = RoundedCornerShape(20.dp), type = LiquidType.CARD, onClick = onClick)
+            .glassSurface(shape = RoundedCornerShape(20.dp), active = isActive)
+    ) {
+        TrackArtwork(
+            uri = track.uri,
+            size = 130.dp,
+            corner = 20.dp,
+            isActive = isActive,
+            isPlaying = isPlaying,
+            showEqualizerOverlay = isActive
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)),
+                        startY = 60f
+                    )
+                )
+        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = track.title,
+                color = Color.White,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.25f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = "Play",
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RankedTrackRow(
+    rank: Int,
+    track: AudioTrack,
+    isActive: Boolean,
+    isPlaying: Boolean,
+    onPlay: () -> Unit,
+    onToggleLike: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidClickable(interactionSource = interactionSource, shape = RoundedCornerShape(16.dp), type = LiquidType.ROW, onClick = onPlay)
+            .glassSurface(shape = RoundedCornerShape(16.dp), active = isActive)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = "0$rank",
+            color = if (isActive) AccentSky else Color.White.copy(alpha = 0.45f),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.width(26.dp)
+        )
+        TrackArtwork(
+            uri = track.uri,
+            size = 40.dp,
+            corner = 10.dp,
+            isActive = isActive,
+            isPlaying = isPlaying,
+            showEqualizerOverlay = isActive
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = track.title,
+                color = if (isActive) AccentSky else Color.White,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = track.artist,
+                color = Color.White.copy(alpha = 0.55f),
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        IconButton(onClick = onToggleLike) {
+            Icon(
+                imageVector = if (track.liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                contentDescription = "Like",
+                tint = if (track.liked) Color(0xFFFB7185) else Color.White.copy(alpha = 0.45f),
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun GoToTile(
+    track: AudioTrack,
+    isActive: Boolean,
+    isPlaying: Boolean,
+    onClick: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    Column(
+        modifier = Modifier
+            .width(110.dp)
+            .liquidClickable(interactionSource = interactionSource, shape = RoundedCornerShape(16.dp), type = LiquidType.CARD, onClick = onClick)
+            .glassSurface(shape = RoundedCornerShape(16.dp), active = isActive)
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        TrackArtwork(
+            uri = track.uri,
+            size = 94.dp,
+            corner = 12.dp,
+            isActive = isActive,
+            isPlaying = isPlaying,
+            showEqualizerOverlay = isActive
+        )
+        Text(
+            text = track.title,
+            color = if (isActive) AccentSky else Color.White,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
 private fun LibraryTab(
     tracks: List<AudioTrack>,
     currentTrackId: Long?,
     isPlaying: Boolean,
     bottomPadding: Dp,
+    listState: LazyListState,
     onPlay: (List<AudioTrack>, AudioTrack) -> Unit,
     onToggleLike: (AudioTrack) -> Unit,
     onPlayNext: (AudioTrack) -> Unit,
@@ -1473,7 +1882,8 @@ private fun LibraryTab(
             )
         } else {
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                state = listState,
+                modifier = Modifier.fillMaxSize().background(Color.Black),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(bottom = bottomPadding)
             ) {
@@ -1524,6 +1934,7 @@ private fun SearchTab(
     currentTrackId: Long?,
     isPlaying: Boolean,
     bottomPadding: Dp,
+    listState: LazyListState,
     onPlay: (AudioTrack) -> Unit,
     onToggleLike: (AudioTrack) -> Unit,
     onPlayNext: (AudioTrack) -> Unit,
@@ -1568,6 +1979,13 @@ private fun SearchTab(
 
         Spacer(Modifier.height(14.dp))
 
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("All", "Songs", "Albums", "Artists").forEachIndexed { index, label ->
+                GlassFilterPill(label = label, selected = index == 0, onClick = { setQuery(query) })
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+
         if (tracks.isEmpty()) {
             EmptyStateCard(
                 title = "No matching songs",
@@ -1575,7 +1993,8 @@ private fun SearchTab(
             )
         } else {
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                state = listState,
+                modifier = Modifier.fillMaxSize().background(Color.Black),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(bottom = bottomPadding)
             ) {
