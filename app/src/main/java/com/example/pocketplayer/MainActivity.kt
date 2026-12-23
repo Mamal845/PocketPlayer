@@ -1894,19 +1894,12 @@ private fun MiniPlayerCard(
     onNext: () -> Unit
 ) {
     val miniInteraction = remember { MutableInteractionSource() }
-    val cardShape = LiquidCardShape
-    val startFill = lerp(Color.White, ambientColor, 0.12f).copy(alpha = 0.85f)
-    val endFill = Color(0xD9101015)
-    val frostedBrush = Brush.linearGradient(
-        colors = listOf(startFill, endFill),
-        start = Offset.Zero,
-        end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
-    )
+    val cardShape = RoundedCornerShape(22.dp)
     val rimBrush = Brush.linearGradient(
         colors = listOf(
-            ambientColor.copy(alpha = 0.70f),
-            Color.White.copy(alpha = 0.25f),
-            ambientColor.copy(alpha = 0.35f)
+            Color.White.copy(alpha = 0.34f),
+            Color.White.copy(alpha = 0.10f),
+            Color.White.copy(alpha = 0.24f)
         ),
         start = Offset.Zero,
         end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
@@ -1917,8 +1910,8 @@ private fun MiniPlayerCard(
             .fillMaxWidth()
             .liquidClickable(interactionSource = miniInteraction, shape = cardShape, type = LiquidType.CARD, onClick = onOpen)
             .clip(cardShape)
-            .background(FrostedFill)
-            .background(frostedBrush)
+            .background(Color(0xB8101014))
+            .background(Color.White.copy(alpha = 0.06f))
             .border(width = 0.8.dp, brush = rimBrush, shape = cardShape)
     ) {
         Row(
@@ -3095,43 +3088,17 @@ private fun QueueSheetOverlay(
                     }
                 } else {
                     var draggedItemIndex by remember { mutableStateOf<Int?>(null) }
+                    var dragStartIndex by remember { mutableStateOf<Int?>(null) }
                     var dragOffsetY by remember { mutableFloatStateOf(0f) }
                     val itemHeightPx = with(LocalDensity.current) { 62.dp.toPx() }
+                    val currentUpNextIndexed by rememberUpdatedState(upNextIndexed)
+                    val listState = rememberLazyListState()
 
                     LazyColumn(
+                        state = listState,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .pointerInput(upNextIndexed) {
-                                detectDragGestures(
-                                    onDragStart = { offset ->
-                                        val idx = (offset.y / itemHeightPx).toInt().coerceIn(0, upNextIndexed.lastIndex)
-                                        draggedItemIndex = idx
-                                        dragOffsetY = 0f
-                                    },
-                                    onDrag = { change, dragAmount ->
-                                        change.consume()
-                                        dragOffsetY += dragAmount.y
-                                        val currentIdx = draggedItemIndex ?: return@detectDragGestures
-                                        val targetOffsetIndex = (currentIdx + (dragOffsetY / itemHeightPx).toInt())
-                                            .coerceIn(0, upNextIndexed.lastIndex)
-                                        if (targetOffsetIndex != currentIdx) {
-                                            val sourceActualIndex = upNextIndexed[currentIdx].first
-                                            val targetActualIndex = upNextIndexed[targetOffsetIndex].first
-                                            onMoveItem(sourceActualIndex, targetActualIndex)
-                                            draggedItemIndex = targetOffsetIndex
-                                            dragOffsetY %= itemHeightPx
-                                        }
-                                    },
-                                    onDragEnd = {
-                                        draggedItemIndex = null
-                                        dragOffsetY = 0f
-                                    },
-                                    onDragCancel = {
-                                        draggedItemIndex = null
-                                        dragOffsetY = 0f
-                                    }
-                                )
-                            },
+                            .fillMaxWidth(),
+                        userScrollEnabled = draggedItemIndex == null,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         contentPadding = PaddingValues(bottom = 12.dp)
                     ) {
@@ -3156,24 +3123,43 @@ private fun QueueSheetOverlay(
                                 state = dismissState,
                                 backgroundContent = {
                                     val direction = dismissState.dismissDirection
-                                    val color = Color(0xFFEF4444).copy(alpha = 0.85f)
+                                    val progress = dismissState.progress.coerceIn(0f, 1f)
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
                                             .clip(RoundedCornerShape(16.dp))
-                                            .background(color)
-                                            .padding(horizontal = 20.dp),
+                                            .background(Color.Transparent)
+                                            .padding(horizontal = 16.dp),
                                         contentAlignment = when (direction) {
                                             SwipeToDismissBoxValue.StartToEnd -> Alignment.CenterStart
                                             else -> Alignment.CenterEnd
                                         }
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.DeleteOutline,
-                                            contentDescription = "Remove",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(22.dp)
-                                        )
+                                        Row(
+                                            modifier = Modifier
+                                                .graphicsLayer {
+                                                    scaleX = (0.7f + 0.3f * progress).coerceIn(0.7f, 1f)
+                                                    scaleY = (0.7f + 0.3f * progress).coerceIn(0.7f, 1f)
+                                                    alpha = progress.coerceIn(0f, 1f)
+                                                }
+                                                .glassSurface(shape = RoundedCornerShape(16.dp), active = true)
+                                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DeleteOutline,
+                                                contentDescription = "Remove",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = "Remove",
+                                                color = Color.White,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
                                     }
                                 },
                                 content = {
@@ -3217,12 +3203,68 @@ private fun QueueSheetOverlay(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
-                                        Icon(
-                                            imageVector = Icons.Rounded.DragHandle,
-                                            contentDescription = "Reorder",
-                                            tint = Color.White.copy(alpha = 0.54f),
-                                            modifier = Modifier.size(22.dp)
-                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .pointerInput(entry.uid) {
+                                                    detectDragGestures(
+                                                        onDragStart = {
+                                                            draggedItemIndex = listIndex
+                                                            dragStartIndex = listIndex
+                                                            dragOffsetY = 0f
+                                                        },
+                                                        onDrag = { change, dragAmount ->
+                                                            change.consume()
+                                                            dragOffsetY += dragAmount.y
+                                                            val currentIdx = draggedItemIndex ?: return@detectDragGestures
+                                                            val itemsList = currentUpNextIndexed
+                                                            val rawTarget = currentIdx + (dragOffsetY / itemHeightPx).toInt()
+                                                            val targetIdx = rawTarget.coerceIn(0, itemsList.lastIndex)
+                                                            if (targetIdx != currentIdx) {
+                                                                val sourceActual = itemsList[currentIdx].first
+                                                                val targetActual = itemsList[targetIdx].first
+                                                                onMoveItem(sourceActual, targetActual)
+                                                                draggedItemIndex = targetIdx
+                                                                dragOffsetY %= itemHeightPx
+                                                            }
+                                                        },
+                                                        onDragEnd = {
+                                                            val start = dragStartIndex
+                                                            val current = draggedItemIndex
+                                                            if (start != null && current != null && start != current) {
+                                                                val itemsList = currentUpNextIndexed
+                                                                if (start in itemsList.indices && current in itemsList.indices) {
+                                                                    onMoveItem(itemsList[start].first, itemsList[current].first)
+                                                                }
+                                                            }
+                                                            draggedItemIndex = null
+                                                            dragStartIndex = null
+                                                            dragOffsetY = 0f
+                                                        },
+                                                        onDragCancel = {
+                                                            val start = dragStartIndex
+                                                            val current = draggedItemIndex
+                                                            if (start != null && current != null && start != current) {
+                                                                val itemsList = currentUpNextIndexed
+                                                                if (start in itemsList.indices && current in itemsList.indices) {
+                                                                    onMoveItem(itemsList[current].first, itemsList[start].first)
+                                                                }
+                                                            }
+                                                            draggedItemIndex = null
+                                                            dragStartIndex = null
+                                                            dragOffsetY = 0f
+                                                        }
+                                                    )
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DragHandle,
+                                                contentDescription = "Reorder",
+                                                tint = Color.White.copy(alpha = 0.65f),
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
                                     }
                                 }
                             )

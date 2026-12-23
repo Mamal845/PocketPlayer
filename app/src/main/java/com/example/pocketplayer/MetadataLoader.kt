@@ -198,24 +198,60 @@ object MetadataLoader {
     }
 
     private fun extractArtworkPalette(bitmap: Bitmap, dominantRgba: Int): List<Color> {
-        val w = bitmap.width
-        val h = bitmap.height
-        if (w <= 0 || h <= 0) {
+        return try {
+            val w = bitmap.width
+            val h = bitmap.height
+            if (w <= 0 || h <= 0) {
+                val dom = Color(dominantRgba)
+                return listOf(dom, Color(0xFF14141C), Color(0xFF0B0B10))
+            }
+
+            val scaled = if (w > 32 || h > 32) {
+                Bitmap.createScaledBitmap(bitmap, 32, 32, true)
+            } else {
+                bitmap
+            }
+
+            val sw = scaled.width
+            val sh = scaled.height
+            var topR = 0L; var topG = 0L; var topB = 0L; var topCount = 0
+            var botR = 0L; var botG = 0L; var botB = 0L; var botCount = 0
+
+            val hsv = FloatArray(3)
+            for (y in 0 until sh) {
+                for (x in 0 until sw) {
+                    val p = scaled.getPixel(x, y)
+                    val a = (p ushr 24) and 0xFF
+                    if (a < 128) continue
+                    val r = (p shr 16) and 0xFF
+                    val g = (p shr 8) and 0xFF
+                    val b = p and 0xFF
+
+                    android.graphics.Color.colorToHSV(p, hsv)
+                    val value = hsv[2]
+                    if (value < 0.08f || value > 0.96f) continue
+
+                    if (y < sh / 2) {
+                        topR += r; topG += g; topB += b; topCount++
+                    } else {
+                        botR += r; botG += g; botB += b; botCount++
+                    }
+                }
+            }
+
+            if (scaled !== bitmap) {
+                scaled.recycle()
+            }
+
+            val dominant = Color(dominantRgba)
+            val topColor = if (topCount > 0) Color(topR.toInt() / topCount, topG.toInt() / topCount, topB.toInt() / topCount) else dominant
+            val botColor = if (botCount > 0) Color(botR.toInt() / botCount, botG.toInt() / botCount, botB.toInt() / botCount) else Color(0xFF14141C)
+
+            listOf(dominant, topColor, botColor)
+        } catch (_: Throwable) {
             val dom = Color(dominantRgba)
-            return listOf(dom, Color(0xFF101015), Color(0xFF050508))
+            listOf(dom, Color(0xFF14141C), Color(0xFF0B0B10))
         }
-
-        // Sample top half, middle, and bottom half for true cover-derived palette
-        val topPixel = bitmap.getPixel(w / 2, h / 4)
-        val midPixel = bitmap.getPixel(w / 2, h / 2)
-        val bottomPixel = bitmap.getPixel(w / 2, (h * 3) / 4)
-
-        val topColor = Color(topPixel or 0xFF000000.toInt())
-        val midColor = Color(midPixel or 0xFF000000.toInt())
-        val bottomColor = Color(bottomPixel or 0xFF000000.toInt())
-        val dominantColor = Color(dominantRgba)
-
-        return listOf(dominantColor, topColor, midColor, bottomColor)
     }
 
     private fun extractDominantColor(bitmap: Bitmap): Int {
