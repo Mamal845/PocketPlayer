@@ -51,6 +51,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -312,49 +313,71 @@ private fun Modifier.glassSurface(
         .border(width = 0.75.dp, brush = rimBrush, shape = shape)
 }
 
-private fun Modifier.pressScale(
-    targetScale: Float = 0.92f,
-    targetAlpha: Float = 0.82f
+private enum class LiquidType {
+    ICON, CARD, ROW
+}
+
+private fun Modifier.liquidClickable(
+    interactionSource: MutableInteractionSource,
+    type: LiquidType = LiquidType.ICON,
+    enabled: Boolean = true,
+    onClick: () -> Unit
 ): Modifier = composed {
-    var pressed by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) targetScale else 1f,
-        animationSpec = spring(dampingRatio = 0.58f, stiffness = 380f),
-        label = "pressScale"
-    )
-    val alpha by animateFloatAsState(
-        targetValue = if (pressed) targetAlpha else 1f,
-        animationSpec = spring(dampingRatio = 0.58f, stiffness = 380f),
-        label = "pressAlpha"
-    )
+    val isPressed by interactionSource.collectIsPressedAsState()
     val haptics = LocalHapticFeedback.current
+
+    val targetScale = when (type) {
+        LiquidType.ICON -> 0.86f
+        LiquidType.CARD -> 0.94f
+        LiquidType.ROW -> 0.96f
+    }
+
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) targetScale else 1f,
+        animationSpec = if (isPressed) {
+            spring(dampingRatio = 0.65f, stiffness = 420f)
+        } else {
+            spring(dampingRatio = 0.52f, stiffness = 340f)
+        },
+        label = "liquidScale"
+    )
+
+    val glowAlpha by animateFloatAsState(
+        targetValue = if (isPressed) {
+            if (type == LiquidType.ICON) 0.22f else 0.12f
+        } else 0f,
+        animationSpec = if (isPressed) {
+            tween(90)
+        } else {
+            spring(dampingRatio = 0.65f, stiffness = 340f)
+        },
+        label = "liquidGlowAlpha"
+    )
+
+    LaunchedEffect(isPressed) {
+        if (isPressed) {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
+
     this
         .graphicsLayer {
             scaleX = scale
             scaleY = scale
-            this.alpha = alpha
         }
         .drawBehind {
-            if (pressed) {
-                drawRoundRect(
-                    color = Color.White.copy(alpha = 0.12f),
-                    cornerRadius = CornerRadius(20.dp.toPx(), 20.dp.toPx())
+            if (glowAlpha > 0.001f) {
+                drawRect(
+                    color = Color.White.copy(alpha = glowAlpha)
                 )
             }
         }
-        .pointerInput(Unit) {
-            awaitEachGesture {
-                awaitFirstDown(requireUnconsumed = false)
-                pressed = true
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                do {
-                    val event = awaitPointerEvent(PointerEventPass.Final)
-                    val allUp = event.changes.all { !it.pressed }
-                    val scrollIntercepted = event.changes.any { it.isConsumed && it.position != it.previousPosition }
-                } while (!allUp && !scrollIntercepted)
-                pressed = false
-            }
-        }
+        .clickable(
+            interactionSource = interactionSource,
+            indication = null,
+            enabled = enabled,
+            onClick = onClick
+        )
 }
 
 class MainActivity : ComponentActivity() {
@@ -558,7 +581,6 @@ private fun PocketApp(player: Player?) {
             return
         }
         scope.launch {
-            // Keep queue metadata Binder-safe. Artwork stays in local UI cache.
             val mediaItems = sourceList.map { itemTrack -> createMediaItem(itemTrack) }
             positionMs = 0L
             durationMs = startTrack.durationMs
@@ -1252,11 +1274,11 @@ private fun GlassPillButton(
     accent: Boolean,
     onClick: () -> Unit
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
-            .pressScale()
+            .liquidClickable(interactionSource = interactionSource, type = LiquidType.CARD, onClick = onClick)
             .glassSurface(shape = PillShape, active = accent)
-            .clickable(onClick = onClick)
             .padding(horizontal = 13.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -1374,11 +1396,11 @@ private fun QuickPickTile(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Column(
         modifier = modifier
-            .pressScale()
+            .liquidClickable(interactionSource = interactionSource, type = LiquidType.CARD, onClick = onClick)
             .glassSurface(shape = RoundedCornerShape(18.dp), active = isActive)
-            .clickable(onClick = onClick)
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -1488,11 +1510,11 @@ private fun GlassFilterPill(
     selected: Boolean,
     onClick: () -> Unit
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
-            .pressScale()
+            .liquidClickable(interactionSource = interactionSource, type = LiquidType.CARD, onClick = onClick)
             .glassSurface(shape = PillShape, active = selected)
-            .clickable(onClick = onClick)
             .padding(horizontal = 15.dp, vertical = 8.dp)
     ) {
         Text(
@@ -1530,8 +1552,14 @@ private fun SearchTab(
             },
             trailingIcon = {
                 if (query.isNotEmpty()) {
-                    IconButton(onClick = { setQuery("") }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = Color.White.copy(alpha = 0.65f))
+                    val clearInteraction = remember { MutableInteractionSource() }
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .liquidClickable(interactionSource = clearInteraction, type = LiquidType.ICON, onClick = { setQuery("") }),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = Color.White.copy(alpha = 0.65f), modifier = Modifier.size(18.dp))
                     }
                 }
             },
@@ -1594,13 +1622,13 @@ private fun TrackRowCard(
         label = "trackTitleColor"
     )
     var menuExpanded by remember { mutableStateOf(false) }
+    val rowInteraction = remember { MutableInteractionSource() }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .pressScale()
+            .liquidClickable(interactionSource = rowInteraction, type = LiquidType.ROW, onClick = onPlay)
             .glassSurface(shape = RoundedCornerShape(20.dp), active = isActive)
-            .clickable(onClick = onPlay)
             .padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -1649,11 +1677,12 @@ private fun TrackRowCard(
         }
 
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(
-                onClick = onToggleLike,
+            val likeInteraction = remember { MutableInteractionSource() }
+            Box(
                 modifier = Modifier
                     .size(36.dp)
-                    .pressScale()
+                    .liquidClickable(interactionSource = likeInteraction, type = LiquidType.ICON, onClick = onToggleLike),
+                contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = if (track.liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
@@ -1664,11 +1693,12 @@ private fun TrackRowCard(
             }
 
             Box {
-                IconButton(
-                    onClick = { menuExpanded = true },
+                val menuInteraction = remember { MutableInteractionSource() }
+                Box(
                     modifier = Modifier
                         .size(34.dp)
-                        .pressScale()
+                        .liquidClickable(interactionSource = menuInteraction, type = LiquidType.ICON, onClick = { menuExpanded = true }),
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.MoreVert,
@@ -1874,12 +1904,12 @@ private fun MiniPlayerCard(
     onTogglePlay: () -> Unit,
     onNext: () -> Unit
 ) {
+    val miniInteraction = remember { MutableInteractionSource() }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .pressScale(targetScale = 0.96f, targetAlpha = 0.92f)
+            .liquidClickable(interactionSource = miniInteraction, type = LiquidType.CARD, onClick = onOpen)
             .liquidGlass(shape = LiquidCardShape, tintColor = ambientColor)
-            .clickable(onClick = onOpen)
     ) {
         Row(
             modifier = Modifier
@@ -1914,12 +1944,12 @@ private fun MiniPlayerCard(
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                val queueInteraction = remember { MutableInteractionSource() }
                 Box(
                     modifier = Modifier
                         .size(34.dp)
-                        .pressScale()
-                        .liquidGlass(shape = PillShape)
-                        .clickable(onClick = onOpenQueue),
+                        .liquidClickable(interactionSource = queueInteraction, type = LiquidType.ICON, onClick = onOpenQueue)
+                        .liquidGlass(shape = PillShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -1929,14 +1959,15 @@ private fun MiniPlayerCard(
                         modifier = Modifier.size(18.dp)
                     )
                 }
+
+                val playInteraction = remember { MutableInteractionSource() }
                 Box(
                     modifier = Modifier
                         .size(38.dp)
-                        .pressScale()
+                        .liquidClickable(interactionSource = playInteraction, type = LiquidType.ICON, onClick = onTogglePlay)
                         .clip(PillShape)
                         .background(Color.White.copy(alpha = 0.16f))
-                        .border(1.1.dp, Color.White.copy(alpha = 0.70f), PillShape)
-                        .clickable(onClick = onTogglePlay),
+                        .border(1.1.dp, Color.White.copy(alpha = 0.70f), PillShape),
                     contentAlignment = Alignment.Center
                 ) {
                     PlayPauseMorphIcon(
@@ -1945,12 +1976,13 @@ private fun MiniPlayerCard(
                         size = 21.dp
                     )
                 }
+
+                val nextInteraction = remember { MutableInteractionSource() }
                 Box(
                     modifier = Modifier
                         .size(34.dp)
-                        .pressScale()
-                        .liquidGlass(shape = PillShape)
-                        .clickable(onClick = onNext),
+                        .liquidClickable(interactionSource = nextInteraction, type = LiquidType.ICON, onClick = onNext)
+                        .liquidGlass(shape = PillShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -2024,16 +2056,13 @@ private fun LiquidGlassNavBar(
                     animationSpec = tween(200),
                     label = "navTint_$index"
                 )
+                val navInteraction = remember { MutableInteractionSource() }
                 Row(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .pressScale()
-                        .clip(PillShape)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) { onSelectTab(index) },
+                        .liquidClickable(interactionSource = navInteraction, type = LiquidType.ROW, onClick = { onSelectTab(index) })
+                        .clip(PillShape),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -2205,12 +2234,13 @@ private fun FullPlayerOverlay(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(
-                        onClick = onClose,
+                    val closeInteraction = remember { MutableInteractionSource() }
+                    Box(
                         modifier = Modifier
                             .size(40.dp)
-                            .pressScale()
-                            .liquidGlass(PillShape)
+                            .liquidClickable(interactionSource = closeInteraction, type = LiquidType.ICON, onClick = onClose)
+                            .liquidGlass(PillShape),
+                        contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.KeyboardArrowDown,
@@ -2225,15 +2255,20 @@ private fun FullPlayerOverlay(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(
-                            onClick = { showLyrics = !showLyrics },
+                        val lyricsInteraction = remember { MutableInteractionSource() }
+                        Box(
                             modifier = Modifier
                                 .size(40.dp)
-                                .pressScale()
+                                .liquidClickable(
+                                    interactionSource = lyricsInteraction,
+                                    type = LiquidType.ICON,
+                                    onClick = { showLyrics = !showLyrics }
+                                )
                                 .liquidGlass(
                                     shape = PillShape,
                                     tintColor = if (showLyrics) AccentSky else null
-                                )
+                                ),
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.FormatQuote,
@@ -2243,12 +2278,13 @@ private fun FullPlayerOverlay(
                             )
                         }
 
-                        IconButton(
-                            onClick = onOpenQueue,
+                        val queueInteraction = remember { MutableInteractionSource() }
+                        Box(
                             modifier = Modifier
                                 .size(40.dp)
-                                .pressScale()
-                                .liquidGlass(PillShape)
+                                .liquidClickable(interactionSource = queueInteraction, type = LiquidType.ICON, onClick = onOpenQueue)
+                                .liquidGlass(PillShape),
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.QueueMusic,
@@ -2258,12 +2294,13 @@ private fun FullPlayerOverlay(
                             )
                         }
 
-                        IconButton(
-                            onClick = onToggleLike,
+                        val likeInteraction = remember { MutableInteractionSource() }
+                        Box(
                             modifier = Modifier
                                 .size(40.dp)
-                                .pressScale()
-                                .liquidGlass(PillShape)
+                                .liquidClickable(interactionSource = likeInteraction, type = LiquidType.ICON, onClick = onToggleLike)
+                                .liquidGlass(PillShape),
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = if (track.liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
@@ -2415,11 +2452,12 @@ private fun FullPlayerOverlay(
                         onClick = onToggleShuffle
                     )
 
-                    IconButton(
-                        onClick = onPrevious,
+                    val prevInteraction = remember { MutableInteractionSource() }
+                    Box(
                         modifier = Modifier
                             .size(44.dp)
-                            .pressScale()
+                            .liquidClickable(interactionSource = prevInteraction, type = LiquidType.ICON, onClick = onPrevious),
+                        contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.FastRewind,
@@ -2429,10 +2467,12 @@ private fun FullPlayerOverlay(
                         )
                     }
 
+                    val playInteraction = remember { MutableInteractionSource() }
                     Box(
                         modifier = Modifier
                             .size(66.dp)
-                            .pressScale()
+                            .liquidClickable(interactionSource = playInteraction, type = LiquidType.ICON, onClick = onTogglePlay)
+                            .graphicsLayer { translationY = 1.5.dp.toPx() }
                             .clip(CircleShape)
                             .background(Color.White.copy(alpha = 0.16f))
                             .border(
@@ -2445,8 +2485,7 @@ private fun FullPlayerOverlay(
                                     )
                                 ),
                                 shape = CircleShape
-                            )
-                            .clickable(onClick = onTogglePlay),
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         PlayPauseMorphIcon(
@@ -2456,11 +2495,12 @@ private fun FullPlayerOverlay(
                         )
                     }
 
-                    IconButton(
-                        onClick = onNext,
+                    val nextInteraction = remember { MutableInteractionSource() }
+                    Box(
                         modifier = Modifier
                             .size(44.dp)
-                            .pressScale()
+                            .liquidClickable(interactionSource = nextInteraction, type = LiquidType.ICON, onClick = onNext),
+                        contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.FastForward,
@@ -2558,7 +2598,6 @@ private fun LiquidGlassSeekBar(
             val trackTop = (size.height - trackHeightPx) / 2f
             val corner = CornerRadius(trackHeightPx / 2f, trackHeightPx / 2f)
 
-            // Inactive monochrome glass track
             drawRoundRect(
                 color = Color.White.copy(alpha = 0.24f),
                 topLeft = Offset(thumbRadiusPx, trackTop),
@@ -2566,7 +2605,6 @@ private fun LiquidGlassSeekBar(
                 cornerRadius = corner
             )
 
-            // Active translucent white filled track with sheen
             val filledWidth = usableWidth * clamped
             if (filledWidth > 0.5f) {
                 drawRoundRect(
@@ -2581,7 +2619,6 @@ private fun LiquidGlassSeekBar(
                 )
             }
 
-            // Glass droplet / lens thumb
             val thumbCenter = Offset(thumbRadiusPx + filledWidth, size.height / 2f)
             drawCircle(
                 color = Color.White.copy(alpha = 0.22f),
@@ -2702,6 +2739,7 @@ private fun FullPlayerLyricsView(
                         animationSpec = IosSpring,
                         label = "lyricElevation_$index"
                     )
+                    val lyricInteraction = remember { MutableInteractionSource() }
 
                     Column(
                         modifier = Modifier
@@ -2713,7 +2751,7 @@ private fun FullPlayerLyricsView(
                                 alpha = lineAlpha
                             }
                             .clip(RoundedCornerShape(14.dp))
-                            .clickable { onSeek(line.timeMs) }
+                            .liquidClickable(interactionSource = lyricInteraction, type = LiquidType.ROW, onClick = { onSeek(line.timeMs) })
                             .padding(vertical = 6.dp, horizontal = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
@@ -2782,15 +2820,11 @@ private fun ModeToggleButton(
         animationSpec = IosSpring,
         label = "modeDotScale"
     )
+    val modeInteraction = remember { MutableInteractionSource() }
 
     Column(
         modifier = Modifier
-            .pressScale()
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
-            )
+            .liquidClickable(interactionSource = modeInteraction, type = LiquidType.ICON, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -2835,6 +2869,7 @@ private fun QueueSheetOverlay(
     )
 
     if (visible || backdropAlpha > 0.01f) {
+        val dismissInteraction = remember { MutableInteractionSource() }
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -2842,7 +2877,7 @@ private fun QueueSheetOverlay(
                 .then(
                     if (visible) {
                         Modifier.clickable(
-                            interactionSource = remember { MutableInteractionSource() },
+                            interactionSource = dismissInteraction,
                             indication = null,
                             onClick = onClose
                         )
@@ -2872,6 +2907,7 @@ private fun QueueSheetOverlay(
         }
 
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+            val sheetInteraction = remember { MutableInteractionSource() }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2889,9 +2925,10 @@ private fun QueueSheetOverlay(
                         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
                     )
                     .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) {}
+                        interactionSource = sheetInteraction,
+                        indication = null,
+                        onClick = {}
+                    )
                     .navigationBarsPadding()
                     .padding(horizontal = 18.dp, vertical = 14.dp)
                     .animateContentSize(spring(dampingRatio = 0.88f, stiffness = 300f))
@@ -2931,11 +2968,11 @@ private fun QueueSheetOverlay(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (upNextIndexed.isNotEmpty()) {
+                            val clearInteraction = remember { MutableInteractionSource() }
                             Row(
                                 modifier = Modifier
-                                    .pressScale()
+                                    .liquidClickable(interactionSource = clearInteraction, type = LiquidType.CARD, onClick = onClearUpNext)
                                     .glassSurface(shape = PillShape)
-                                    .clickable(onClick = onClearUpNext)
                                     .padding(horizontal = 11.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -2955,12 +2992,13 @@ private fun QueueSheetOverlay(
                             }
                         }
 
-                        IconButton(
-                            onClick = onClose,
+                        val closeSheetInteraction = remember { MutableInteractionSource() }
+                        Box(
                             modifier = Modifier
                                 .size(34.dp)
-                                .pressScale()
-                                .glassSurface(PillShape)
+                                .liquidClickable(interactionSource = closeSheetInteraction, type = LiquidType.ICON, onClick = onClose)
+                                .glassSurface(PillShape),
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
@@ -3056,14 +3094,14 @@ private fun QueueSheetOverlay(
                             val synced = tracks.firstOrNull { it.id == entry.track.id } ?: entry.track
                             val canMoveUp = actualIndex > currentQueueIndex + 1
                             val canMoveDown = actualIndex < queue.lastIndex
+                            val queueRowInteraction = remember { MutableInteractionSource() }
 
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .animateItem()
-                                    .pressScale()
+                                    .liquidClickable(interactionSource = queueRowInteraction, type = LiquidType.ROW, onClick = { onSelectIndex(actualIndex) })
                                     .glassSurface(RoundedCornerShape(16.dp))
-                                    .clickable { onSelectIndex(actualIndex) }
                                     .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -3090,10 +3128,17 @@ private fun QueueSheetOverlay(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                IconButton(
-                                    onClick = { onMoveItem(actualIndex, actualIndex - 1) },
-                                    enabled = canMoveUp,
-                                    modifier = Modifier.size(32.dp)
+                                val upInteraction = remember { MutableInteractionSource() }
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .liquidClickable(
+                                            interactionSource = upInteraction,
+                                            type = LiquidType.ICON,
+                                            enabled = canMoveUp,
+                                            onClick = { onMoveItem(actualIndex, actualIndex - 1) }
+                                        ),
+                                    contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.KeyboardArrowUp,
@@ -3102,10 +3147,18 @@ private fun QueueSheetOverlay(
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
-                                IconButton(
-                                    onClick = { onMoveItem(actualIndex, actualIndex + 1) },
-                                    enabled = canMoveDown,
-                                    modifier = Modifier.size(32.dp)
+
+                                val downInteraction = remember { MutableInteractionSource() }
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .liquidClickable(
+                                            interactionSource = downInteraction,
+                                            type = LiquidType.ICON,
+                                            enabled = canMoveDown,
+                                            onClick = { onMoveItem(actualIndex, actualIndex + 1) }
+                                        ),
+                                    contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.KeyboardArrowDown,
@@ -3114,9 +3167,17 @@ private fun QueueSheetOverlay(
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
-                                IconButton(
-                                    onClick = { onRemoveItem(actualIndex) },
-                                    modifier = Modifier.size(32.dp)
+
+                                val removeInteraction = remember { MutableInteractionSource() }
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .liquidClickable(
+                                            interactionSource = removeInteraction,
+                                            type = LiquidType.ICON,
+                                            onClick = { onRemoveItem(actualIndex) }
+                                        ),
+                                    contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Close,
@@ -3287,31 +3348,40 @@ private fun scanMediaStore(context: Context): List<AudioTrack> {
         }
 
         while (cursor.moveToNext()) {
-            val duration = cursor.getLong(durationCol)
-            if (duration < 15_000L) continue
-
-            val title = cursor.getString(titleCol)?.trim().orEmpty().ifEmpty { "Unknown Title" }
-            val displayName = if (displayCol >= 0) cursor.getString(displayCol).orEmpty() else ""
-            val dataPath = if (dataCol >= 0) cursor.getString(dataCol).orEmpty() else ""
-            val relPath = if (relPathCol >= 0) cursor.getString(relPathCol).orEmpty() else ""
-            val fullPath = "$relPath $dataPath"
-
-            if (isNonMusicRecording(fullPath, displayName, title)) continue
-
             val id = cursor.getLong(idCol)
-            val album = if (albumCol >= 0) cleanAlbumName(cursor.getString(albumCol)) else ""
-            val mime = cursor.getString(mimeCol)?.takeIf { it.isNotBlank() }
-            val extFallback = displayName.substringAfterLast('.', "")
-            val format = formatAudioCodec(mime ?: extFallback)
+            val title = cursor.getString(titleCol)?.trim().orEmpty()
+            val artist = cleanArtistName(cursor.getString(artistCol))
+            val album = cleanAlbumName(if (albumCol != -1) cursor.getString(albumCol) else null)
+            val mime = cursor.getString(mimeCol)
+            val duration = cursor.getLong(durationCol)
+            val displayName = if (displayCol != -1) cursor.getString(displayCol).orEmpty() else ""
+            val dataPath = if (dataCol != -1) cursor.getString(dataCol).orEmpty() else ""
+            val relPath = if (relPathCol != -1) cursor.getString(relPathCol).orEmpty() else ""
+            val fullInspectionPath = "$relPath/$dataPath"
 
-            out += AudioTrack(
-                id = id,
-                title = title,
-                artist = cleanArtistName(cursor.getString(artistCol)),
-                album = album,
-                uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id),
-                format = format,
-                durationMs = duration
+            if (isNonMusicRecording(fullInspectionPath, displayName, title)) {
+                continue
+            }
+
+            val resolvedTitle = if (title.isBlank()) {
+                displayName.substringBeforeLast('.').ifBlank { "Unknown Title" }
+            } else {
+                title
+            }
+
+            val uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
+            val format = formatAudioCodec(mime)
+
+            out.add(
+                AudioTrack(
+                    id = id,
+                    title = resolvedTitle,
+                    artist = artist,
+                    album = album,
+                    uri = uri,
+                    format = format,
+                    durationMs = duration
+                )
             )
         }
     }
@@ -3319,42 +3389,42 @@ private fun scanMediaStore(context: Context): List<AudioTrack> {
 }
 
 private fun readPickedTrack(context: Context, uri: Uri): AudioTrack {
-    var displayName = uri.lastPathSegment ?: "Picked Audio"
-    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-        if (c.moveToFirst()) {
-            val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (idx >= 0) displayName = c.getString(idx) ?: displayName
-        }
-    }
-
-    var title = displayName.substringBeforeLast('.').ifBlank { displayName }
-    var artist: String? = null
-    var album: String? = null
+    var title = "Picked Audio"
     var durationMs = 0L
+    var mime: String? = null
 
-    val retriever = MediaMetadataRetriever()
-    try {
-        retriever.setDataSource(context, uri)
-        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)?.takeIf { it.isNotBlank() }?.let {
-            title = it
-        }
-        artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
-        album = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
-        durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-    } catch (_: Exception) {
-    } finally {
-        try {
-            retriever.release()
-        } catch (_: Exception) {
+    context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+        val nameCol = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+        val sizeCol = cursor.getColumnIndex(OpenableColumns.SIZE)
+        if (cursor.moveToFirst()) {
+            if (nameCol != -1) {
+                cursor.getString(nameCol)?.let {
+                    title = it.substringBeforeLast('.').ifBlank { it }
+                }
+            }
         }
     }
 
-    val mime = context.contentResolver.getType(uri) ?: displayName.substringAfterLast('.', "")
+    try {
+        val mmr = MediaMetadataRetriever()
+        mmr.setDataSource(context, uri)
+        mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)?.let {
+            if (it.isNotBlank()) title = it
+        }
+        mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.let {
+            if (it > 0L) durationMs = it
+        }
+        mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE)?.let {
+            mime = it
+        }
+        mmr.release()
+    } catch (_: Exception) {
+    }
+
     return AudioTrack(
         id = uri.toString().hashCode().toLong(),
         title = title,
-        artist = cleanArtistName(artist),
-        album = cleanAlbumName(album),
+        artist = "Picked File",
         uri = uri,
         format = formatAudioCodec(mime),
         durationMs = durationMs
