@@ -47,6 +47,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -85,6 +86,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Favorite
@@ -109,15 +111,21 @@ import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material3.DismissDirection
+import androidx.compose.material3.DismissValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -319,6 +327,7 @@ private enum class LiquidType {
 
 private fun Modifier.liquidClickable(
     interactionSource: MutableInteractionSource,
+    shape: Shape = CircleShape,
     type: LiquidType = LiquidType.ICON,
     enabled: Boolean = true,
     onClick: () -> Unit
@@ -327,30 +336,22 @@ private fun Modifier.liquidClickable(
     val haptics = LocalHapticFeedback.current
 
     val targetScale = when (type) {
-        LiquidType.ICON -> 0.86f
-        LiquidType.CARD -> 0.94f
+        LiquidType.ICON -> 0.85f
+        LiquidType.CARD -> 0.93f
         LiquidType.ROW -> 0.96f
     }
 
     val scale by animateFloatAsState(
         targetValue = if (isPressed) targetScale else 1f,
-        animationSpec = if (isPressed) {
-            spring(dampingRatio = 0.65f, stiffness = 420f)
-        } else {
-            spring(dampingRatio = 0.52f, stiffness = 340f)
-        },
+        animationSpec = spring(dampingRatio = 0.50f, stiffness = 340f),
         label = "liquidScale"
     )
 
     val glowAlpha by animateFloatAsState(
         targetValue = if (isPressed) {
-            if (type == LiquidType.ICON) 0.22f else 0.12f
+            if (type == LiquidType.ICON) 0.14f else 0.08f
         } else 0f,
-        animationSpec = if (isPressed) {
-            tween(90)
-        } else {
-            spring(dampingRatio = 0.65f, stiffness = 340f)
-        },
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 340f),
         label = "liquidGlowAlpha"
     )
 
@@ -364,7 +365,9 @@ private fun Modifier.liquidClickable(
         .graphicsLayer {
             scaleX = scale
             scaleY = scale
+            translationY = if (isPressed) 1.5.dp.toPx() else 0f
         }
+        .clip(shape)
         .drawBehind {
             if (glowAlpha > 0.001f) {
                 drawRect(
@@ -1277,7 +1280,7 @@ private fun GlassPillButton(
     val interactionSource = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
-            .liquidClickable(interactionSource = interactionSource, type = LiquidType.CARD, onClick = onClick)
+            .liquidClickable(interactionSource = interactionSource, shape = PillShape, type = LiquidType.CARD, onClick = onClick)
             .glassSurface(shape = PillShape, active = accent)
             .padding(horizontal = 13.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1399,7 +1402,7 @@ private fun QuickPickTile(
     val interactionSource = remember { MutableInteractionSource() }
     Column(
         modifier = modifier
-            .liquidClickable(interactionSource = interactionSource, type = LiquidType.CARD, onClick = onClick)
+            .liquidClickable(interactionSource = interactionSource, shape = RoundedCornerShape(18.dp), type = LiquidType.CARD, onClick = onClick)
             .glassSurface(shape = RoundedCornerShape(18.dp), active = isActive)
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1513,7 +1516,7 @@ private fun GlassFilterPill(
     val interactionSource = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
-            .liquidClickable(interactionSource = interactionSource, type = LiquidType.CARD, onClick = onClick)
+            .liquidClickable(interactionSource = interactionSource, shape = PillShape, type = LiquidType.CARD, onClick = onClick)
             .glassSurface(shape = PillShape, active = selected)
             .padding(horizontal = 15.dp, vertical = 8.dp)
     ) {
@@ -1556,7 +1559,7 @@ private fun SearchTab(
                     Box(
                         modifier = Modifier
                             .size(36.dp)
-                            .liquidClickable(interactionSource = clearInteraction, type = LiquidType.ICON, onClick = { setQuery("") }),
+                            .liquidClickable(interactionSource = clearInteraction, shape = CircleShape, type = LiquidType.ICON, onClick = { setQuery("") }),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = Color.White.copy(alpha = 0.65f), modifier = Modifier.size(18.dp))
@@ -1627,7 +1630,7 @@ private fun TrackRowCard(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .liquidClickable(interactionSource = rowInteraction, type = LiquidType.ROW, onClick = onPlay)
+            .liquidClickable(interactionSource = rowInteraction, shape = RoundedCornerShape(20.dp), type = LiquidType.ROW, onClick = onPlay)
             .glassSurface(shape = RoundedCornerShape(20.dp), active = isActive)
             .padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1681,7 +1684,7 @@ private fun TrackRowCard(
             Box(
                 modifier = Modifier
                     .size(36.dp)
-                    .liquidClickable(interactionSource = likeInteraction, type = LiquidType.ICON, onClick = onToggleLike),
+                    .liquidClickable(interactionSource = likeInteraction, shape = CircleShape, type = LiquidType.ICON, onClick = onToggleLike),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -1697,7 +1700,7 @@ private fun TrackRowCard(
                 Box(
                     modifier = Modifier
                         .size(34.dp)
-                        .liquidClickable(interactionSource = menuInteraction, type = LiquidType.ICON, onClick = { menuExpanded = true }),
+                        .liquidClickable(interactionSource = menuInteraction, shape = CircleShape, type = LiquidType.ICON, onClick = { menuExpanded = true }),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -1905,11 +1908,32 @@ private fun MiniPlayerCard(
     onNext: () -> Unit
 ) {
     val miniInteraction = remember { MutableInteractionSource() }
+    val cardShape = LiquidCardShape
+    val startFill = lerp(Color.White, ambientColor, 0.12f).copy(alpha = 0.85f)
+    val endFill = Color(0xD9101015)
+    val frostedBrush = Brush.linearGradient(
+        colors = listOf(startFill, endFill),
+        start = Offset.Zero,
+        end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
+    )
+    val rimBrush = Brush.linearGradient(
+        colors = listOf(
+            ambientColor.copy(alpha = 0.70f),
+            Color.White.copy(alpha = 0.25f),
+            ambientColor.copy(alpha = 0.35f)
+        ),
+        start = Offset.Zero,
+        end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
+    )
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .liquidClickable(interactionSource = miniInteraction, type = LiquidType.CARD, onClick = onOpen)
-            .liquidGlass(shape = LiquidCardShape, tintColor = ambientColor)
+            .liquidClickable(interactionSource = miniInteraction, shape = cardShape, type = LiquidType.CARD, onClick = onOpen)
+            .clip(cardShape)
+            .background(FrostedFill)
+            .background(frostedBrush)
+            .border(width = 0.8.dp, brush = rimBrush, shape = cardShape)
     ) {
         Row(
             modifier = Modifier
@@ -1948,7 +1972,7 @@ private fun MiniPlayerCard(
                 Box(
                     modifier = Modifier
                         .size(34.dp)
-                        .liquidClickable(interactionSource = queueInteraction, type = LiquidType.ICON, onClick = onOpenQueue)
+                        .liquidClickable(interactionSource = queueInteraction, shape = PillShape, type = LiquidType.ICON, onClick = onOpenQueue)
                         .liquidGlass(shape = PillShape),
                     contentAlignment = Alignment.Center
                 ) {
@@ -1964,7 +1988,7 @@ private fun MiniPlayerCard(
                 Box(
                     modifier = Modifier
                         .size(38.dp)
-                        .liquidClickable(interactionSource = playInteraction, type = LiquidType.ICON, onClick = onTogglePlay)
+                        .liquidClickable(interactionSource = playInteraction, shape = PillShape, type = LiquidType.ICON, onClick = onTogglePlay)
                         .clip(PillShape)
                         .background(Color.White.copy(alpha = 0.16f))
                         .border(1.1.dp, Color.White.copy(alpha = 0.70f), PillShape),
@@ -1981,7 +2005,7 @@ private fun MiniPlayerCard(
                 Box(
                     modifier = Modifier
                         .size(34.dp)
-                        .liquidClickable(interactionSource = nextInteraction, type = LiquidType.ICON, onClick = onNext)
+                        .liquidClickable(interactionSource = nextInteraction, shape = PillShape, type = LiquidType.ICON, onClick = onNext)
                         .liquidGlass(shape = PillShape),
                     contentAlignment = Alignment.Center
                 ) {
@@ -2061,7 +2085,7 @@ private fun LiquidGlassNavBar(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .liquidClickable(interactionSource = navInteraction, type = LiquidType.ROW, onClick = { onSelectTab(index) })
+                        .liquidClickable(interactionSource = navInteraction, shape = PillShape, type = LiquidType.ROW, onClick = { onSelectTab(index) })
                         .clip(PillShape),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
@@ -2238,7 +2262,7 @@ private fun FullPlayerOverlay(
                     Box(
                         modifier = Modifier
                             .size(40.dp)
-                            .liquidClickable(interactionSource = closeInteraction, type = LiquidType.ICON, onClick = onClose)
+                            .liquidClickable(interactionSource = closeInteraction, shape = PillShape, type = LiquidType.ICON, onClick = onClose)
                             .liquidGlass(PillShape),
                         contentAlignment = Alignment.Center
                     ) {
@@ -2261,6 +2285,7 @@ private fun FullPlayerOverlay(
                                 .size(40.dp)
                                 .liquidClickable(
                                     interactionSource = lyricsInteraction,
+                                    shape = PillShape,
                                     type = LiquidType.ICON,
                                     onClick = { showLyrics = !showLyrics }
                                 )
@@ -2282,7 +2307,7 @@ private fun FullPlayerOverlay(
                         Box(
                             modifier = Modifier
                                 .size(40.dp)
-                                .liquidClickable(interactionSource = queueInteraction, type = LiquidType.ICON, onClick = onOpenQueue)
+                                .liquidClickable(interactionSource = queueInteraction, shape = PillShape, type = LiquidType.ICON, onClick = onOpenQueue)
                                 .liquidGlass(PillShape),
                             contentAlignment = Alignment.Center
                         ) {
@@ -2298,7 +2323,7 @@ private fun FullPlayerOverlay(
                         Box(
                             modifier = Modifier
                                 .size(40.dp)
-                                .liquidClickable(interactionSource = likeInteraction, type = LiquidType.ICON, onClick = onToggleLike)
+                                .liquidClickable(interactionSource = likeInteraction, shape = PillShape, type = LiquidType.ICON, onClick = onToggleLike)
                                 .liquidGlass(PillShape),
                             contentAlignment = Alignment.Center
                         ) {
@@ -2456,7 +2481,7 @@ private fun FullPlayerOverlay(
                     Box(
                         modifier = Modifier
                             .size(44.dp)
-                            .liquidClickable(interactionSource = prevInteraction, type = LiquidType.ICON, onClick = onPrevious),
+                            .liquidClickable(interactionSource = prevInteraction, shape = CircleShape, type = LiquidType.ICON, onClick = onPrevious),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -2471,7 +2496,7 @@ private fun FullPlayerOverlay(
                     Box(
                         modifier = Modifier
                             .size(66.dp)
-                            .liquidClickable(interactionSource = playInteraction, type = LiquidType.ICON, onClick = onTogglePlay)
+                            .liquidClickable(interactionSource = playInteraction, shape = CircleShape, type = LiquidType.ICON, onClick = onTogglePlay)
                             .graphicsLayer { translationY = 1.5.dp.toPx() }
                             .clip(CircleShape)
                             .background(Color.White.copy(alpha = 0.16f))
@@ -2499,7 +2524,7 @@ private fun FullPlayerOverlay(
                     Box(
                         modifier = Modifier
                             .size(44.dp)
-                            .liquidClickable(interactionSource = nextInteraction, type = LiquidType.ICON, onClick = onNext),
+                            .liquidClickable(interactionSource = nextInteraction, shape = CircleShape, type = LiquidType.ICON, onClick = onNext),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -2751,7 +2776,7 @@ private fun FullPlayerLyricsView(
                                 alpha = lineAlpha
                             }
                             .clip(RoundedCornerShape(14.dp))
-                            .liquidClickable(interactionSource = lyricInteraction, type = LiquidType.ROW, onClick = { onSeek(line.timeMs) })
+                            .liquidClickable(interactionSource = lyricInteraction, shape = RoundedCornerShape(14.dp), type = LiquidType.ROW, onClick = { onSeek(line.timeMs) })
                             .padding(vertical = 6.dp, horizontal = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
@@ -2824,7 +2849,7 @@ private fun ModeToggleButton(
 
     Column(
         modifier = Modifier
-            .liquidClickable(interactionSource = modeInteraction, type = LiquidType.ICON, onClick = onClick)
+            .liquidClickable(interactionSource = modeInteraction, shape = CircleShape, type = LiquidType.ICON, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -2849,6 +2874,7 @@ private fun ModeToggleButton(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun QueueSheetOverlay(
     visible: Boolean,
@@ -2971,7 +2997,7 @@ private fun QueueSheetOverlay(
                             val clearInteraction = remember { MutableInteractionSource() }
                             Row(
                                 modifier = Modifier
-                                    .liquidClickable(interactionSource = clearInteraction, type = LiquidType.CARD, onClick = onClearUpNext)
+                                    .liquidClickable(interactionSource = clearInteraction, shape = PillShape, type = LiquidType.CARD, onClick = onClearUpNext)
                                     .glassSurface(shape = PillShape)
                                     .padding(horizontal = 11.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -2996,7 +3022,7 @@ private fun QueueSheetOverlay(
                         Box(
                             modifier = Modifier
                                 .size(34.dp)
-                                .liquidClickable(interactionSource = closeSheetInteraction, type = LiquidType.ICON, onClick = onClose)
+                                .liquidClickable(interactionSource = closeSheetInteraction, shape = PillShape, type = LiquidType.ICON, onClick = onClose)
                                 .glassSurface(PillShape),
                             contentAlignment = Alignment.Center
                         ) {
@@ -3082,111 +3108,138 @@ private fun QueueSheetOverlay(
                         )
                     }
                 } else {
+                    var draggedItemIndex by remember { mutableStateOf<Int?>(null) }
+                    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+                    val itemHeightPx = with(LocalDensity.current) { 62.dp.toPx() }
+
                     LazyColumn(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .pointerInput(upNextIndexed) {
+                                detectDragGestures(
+                                    onDragStart = { offset ->
+                                        val idx = (offset.y / itemHeightPx).toInt().coerceIn(0, upNextIndexed.lastIndex)
+                                        draggedItemIndex = idx
+                                        dragOffsetY = 0f
+                                    },
+                                    onDrag = { change, dragAmount ->
+                                        change.consume()
+                                        dragOffsetY += dragAmount.y
+                                        val currentIdx = draggedItemIndex ?: return@detectDragGestures
+                                        val targetOffsetIndex = (currentIdx + (dragOffsetY / itemHeightPx).toInt())
+                                            .coerceIn(0, upNextIndexed.lastIndex)
+                                        if (targetOffsetIndex != currentIdx) {
+                                            val sourceActualIndex = upNextIndexed[currentIdx].first
+                                            val targetActualIndex = upNextIndexed[targetOffsetIndex].first
+                                            onMoveItem(sourceActualIndex, targetActualIndex)
+                                            draggedItemIndex = targetOffsetIndex
+                                            dragOffsetY %= itemHeightPx
+                                        }
+                                    },
+                                    onDragEnd = {
+                                        draggedItemIndex = null
+                                        dragOffsetY = 0f
+                                    },
+                                    onDragCancel = {
+                                        draggedItemIndex = null
+                                        dragOffsetY = 0f
+                                    }
+                                )
+                            },
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         contentPadding = PaddingValues(bottom = 12.dp)
                     ) {
                         itemsIndexed(
                             items = upNextIndexed,
                             key = { _, (_, entry) -> entry.uid }
-                        ) { _, (actualIndex, entry) ->
+                        ) { listIndex, (actualIndex, entry) ->
                             val synced = tracks.firstOrNull { it.id == entry.track.id } ?: entry.track
-                            val canMoveUp = actualIndex > currentQueueIndex + 1
-                            val canMoveDown = actualIndex < queue.lastIndex
-                            val queueRowInteraction = remember { MutableInteractionSource() }
+                            val isBeingDragged = draggedItemIndex == listIndex
+                            val dismissState = rememberSwipeToDismissBoxState(
+                                confirmValueChange = { value ->
+                                    if (value == SwipeToDismissBoxValue.StartToEnd || value == SwipeToDismissBoxValue.EndToStart) {
+                                        onRemoveItem(actualIndex)
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                }
+                            )
 
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .animateItem()
-                                    .liquidClickable(interactionSource = queueRowInteraction, type = LiquidType.ROW, onClick = { onSelectIndex(actualIndex) })
-                                    .glassSurface(RoundedCornerShape(16.dp))
-                                    .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                TrackArtwork(
-                                    uri = synced.uri,
-                                    size = 36.dp,
-                                    corner = 10.dp
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = synced.title,
-                                        color = Color.White,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "${synced.artist} · ${formatDuration(synced.durationMs)}",
-                                        color = Color.White.copy(alpha = 0.54f),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                            SwipeToDismissBox(
+                                state = dismissState,
+                                backgroundContent = {
+                                    val direction = dismissState.dismissDirection
+                                    val color = Color(0xFFEF4444).copy(alpha = 0.85f)
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(color)
+                                            .padding(horizontal = 20.dp),
+                                        contentAlignment = when (direction) {
+                                            SwipeToDismissBoxValue.StartToEnd -> Alignment.CenterStart
+                                            else -> Alignment.CenterEnd
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            contentDescription = "Remove",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                },
+                                content = {
+                                    val queueRowInteraction = remember { MutableInteractionSource() }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .animateItem()
+                                            .zIndex(if (isBeingDragged) 2f else 1f)
+                                            .graphicsLayer {
+                                                translationY = if (isBeingDragged) dragOffsetY else 0f
+                                                scaleX = if (isBeingDragged) 1.03f else 1f
+                                                scaleY = if (isBeingDragged) 1.03f else 1f
+                                                shadowElevation = if (isBeingDragged) 12.dp.toPx() else 0f
+                                            }
+                                            .liquidClickable(interactionSource = queueRowInteraction, shape = RoundedCornerShape(16.dp), type = LiquidType.ROW, onClick = { onSelectIndex(actualIndex) })
+                                            .glassSurface(RoundedCornerShape(16.dp), active = isBeingDragged)
+                                            .padding(start = 10.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        TrackArtwork(
+                                            uri = synced.uri,
+                                            size = 36.dp,
+                                            corner = 10.dp
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = synced.title,
+                                                color = Color.White,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${synced.artist} · ${formatDuration(synced.durationMs)}",
+                                                color = Color.White.copy(alpha = 0.54f),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Rounded.DragHandle,
+                                            contentDescription = "Reorder",
+                                            tint = Color.White.copy(alpha = 0.54f),
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
                                 }
-                                val upInteraction = remember { MutableInteractionSource() }
-                                Box(
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .liquidClickable(
-                                            interactionSource = upInteraction,
-                                            type = LiquidType.ICON,
-                                            enabled = canMoveUp,
-                                            onClick = { onMoveItem(actualIndex, actualIndex - 1) }
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.KeyboardArrowUp,
-                                        contentDescription = "Move up",
-                                        tint = if (canMoveUp) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.22f),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-
-                                val downInteraction = remember { MutableInteractionSource() }
-                                Box(
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .liquidClickable(
-                                            interactionSource = downInteraction,
-                                            type = LiquidType.ICON,
-                                            enabled = canMoveDown,
-                                            onClick = { onMoveItem(actualIndex, actualIndex + 1) }
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                                        contentDescription = "Move down",
-                                        tint = if (canMoveDown) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.22f),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-
-                                val removeInteraction = remember { MutableInteractionSource() }
-                                Box(
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .liquidClickable(
-                                            interactionSource = removeInteraction,
-                                            type = LiquidType.ICON,
-                                            onClick = { onRemoveItem(actualIndex) }
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Remove from queue",
-                                        tint = Color.White.copy(alpha = 0.65f),
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
+                            )
                         }
                     }
                 }
