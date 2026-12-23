@@ -2825,34 +2825,120 @@ private fun FullPlayerOverlay(
                         shape = LiquidCardShape,
                         tintColor = if (hasArtwork) ambientColor else null
                     )
-                    .padding(horizontal = 22.dp, vertical = 22.dp),
+                    .padding(horizontal = 22.dp, vertical = 18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text(
-                    text = track.title,
-                    color = Color.White,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Spacer(Modifier.height(4.dp))
-
-                Text(
-                    text = subtitleText,
-                    color = Color.White.copy(alpha = 0.82f),
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Spacer(Modifier.height(18.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Now Playing",
+                            color = Color.White.copy(alpha = 0.62f),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = subtitleText,
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            fontStyle = FontStyle.Italic,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    val heartInteraction = remember { MutableInteractionSource() }
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .liquidClickable(interactionSource = heartInteraction, shape = CircleShape, type = LiquidType.ICON, onClick = onToggleLike)
+                            .glassSurface(shape = CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (track.liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            contentDescription = "Like",
+                            tint = if (track.liked) Color(0xFFFB7185) else Color.White,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Box {
+                        var moreMenuExpanded by remember { mutableStateOf(false) }
+                        val moreInteraction = remember { MutableInteractionSource() }
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .liquidClickable(interactionSource = moreInteraction, shape = CircleShape, type = LiquidType.ICON, onClick = { moreMenuExpanded = true })
+                                .glassSurface(shape = CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.MoreVert, contentDescription = "More", tint = Color.White, modifier = Modifier.size(20.dp))
+                        }
+                        DropdownMenu(
+                            expanded = moreMenuExpanded,
+                            onDismissRequest = { moreMenuExpanded = false },
+                            containerColor = Color(0xF015151C)
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Open Queue", color = Color.White) },
+                                onClick = { moreMenuExpanded = false; onOpenQueue() }
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                if (!showLyrics) {
+                    val preview = (lyricsData as? LyricsData.Synced)?.lines?.lastOrNull { it.timeMs <= positionMs }
+                    if (preview != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = preview.text,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val pillInteraction = remember { MutableInteractionSource() }
+                    Box(
+                        modifier = Modifier
+                            .liquidClickable(
+                                interactionSource = pillInteraction,
+                                shape = PillShape,
+                                type = LiquidType.CARD,
+                                onClick = { showLyrics = !showLyrics }
+                            )
+                            .glassSurface(shape = PillShape, active = showLyrics)
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (showLyrics) "Cover Art" else "Lyrics",
+                            color = if (showLyrics) AccentSky else Color.White,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
 
                 LiquidGlassSeekBar(
                     fraction = sliderFraction,
