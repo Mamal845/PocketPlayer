@@ -915,19 +915,6 @@ private fun PocketApp(player: Player?) {
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black)
-                .drawBehind {
-                    drawRect(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                ambientColor.copy(alpha = 0.22f),
-                                ambientColor.copy(alpha = 0.06f),
-                                Color.Transparent
-                            ),
-                            center = Offset(size.width * 0.25f, size.height * 0.06f),
-                            radius = size.width * 0.95f
-                        )
-                    )
-                }
         ) {
             Column(
                 modifier = Modifier

@@ -198,10 +198,24 @@ object MetadataLoader {
     }
 
     private fun extractArtworkPalette(bitmap: Bitmap, dominantRgba: Int): List<Color> {
-        val dom = Color(dominantRgba)
-        val second = Color(dominantRgba or 0x00224466)
-        val third = Color(dominantRgba and 0xDD8855FF.toInt())
-        return listOf(dom, second, third, Color(0xFF0B1026))
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w <= 0 || h <= 0) {
+            val dom = Color(dominantRgba)
+            return listOf(dom, Color(0xFF101015), Color(0xFF050508))
+        }
+
+        // Sample top half, middle, and bottom half for true cover-derived palette
+        val topPixel = bitmap.getPixel(w / 2, h / 4)
+        val midPixel = bitmap.getPixel(w / 2, h / 2)
+        val bottomPixel = bitmap.getPixel(w / 2, (h * 3) / 4)
+
+        val topColor = Color(topPixel or 0xFF000000.toInt())
+        val midColor = Color(midPixel or 0xFF000000.toInt())
+        val bottomColor = Color(bottomPixel or 0xFF000000.toInt())
+        val dominantColor = Color(dominantRgba)
+
+        return listOf(dominantColor, topColor, midColor, bottomColor)
     }
 
     private fun extractDominantColor(bitmap: Bitmap): Int {
