@@ -608,11 +608,12 @@ internal fun Modifier.experimentalGlassBackdrop(
 
 @Composable
 internal fun GlassStyleSettingsButton(
-    visible: Boolean,
-    bottomOffset: Dp,
+    visible: Boolean = true,
+    bottomOffset: Dp = 0.dp,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val isFloating = bottomOffset > 0.dp
     val animatedBottom by animateDpAsState(
         targetValue = bottomOffset,
         animationSpec = tween(180),
@@ -620,9 +621,13 @@ internal fun GlassStyleSettingsButton(
     )
     AnimatedVisibility(
         visible = visible,
-        modifier = modifier
-            .navigationBarsPadding()
-            .padding(end = 16.dp, bottom = animatedBottom),
+        modifier = if (isFloating) {
+            modifier
+                .navigationBarsPadding()
+                .padding(end = 16.dp, bottom = animatedBottom)
+        } else {
+            modifier
+        },
         enter = fadeIn(tween(160)) + scaleIn(tween(160), initialScale = 0.85f),
         exit = fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.85f)
     ) {

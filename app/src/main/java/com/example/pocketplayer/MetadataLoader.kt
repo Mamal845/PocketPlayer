@@ -104,7 +104,11 @@ object MetadataLoader {
         bytes
     }
 
-    fun getCachedArtwork(uri: Uri, maxDimPx: Int = 512): ArtworkData? {
+    fun getCachedArtwork(
+        uri: Uri,
+        maxDimPx: Int = 512,
+        includePalette: Boolean = false
+    ): ArtworkData? {
         val uriKey = uri.toString()
         val sizeKey = "$uriKey#$maxDimPx"
         val cached = bitmapCache.get(sizeKey)
@@ -112,10 +116,20 @@ object MetadataLoader {
         if (cached != null) {
             val colorInt = dominantColorCache.get(uriKey)
             val color = if (colorInt != null) Color(colorInt) else Color(0xFF14141C)
-            return ArtworkData(cached, color)
+            val palette = if (includePalette) {
+                paletteCache.get(uriKey) ?: return null
+            } else {
+                emptyList()
+            }
+            return ArtworkData(cached, color, palette)
         }
         if (noArtworkUris.contains(uriKey)) {
-            return ArtworkData(null, Color(0xFF0B0B10))
+            val palette = if (includePalette) {
+                listOf(Color(0xFF0B0B10), Color(0xFF14141C), Color(0xFF0B0B10))
+            } else {
+                emptyList()
+            }
+            return ArtworkData(null, Color(0xFF0B0B10), palette)
         }
         return null
     }

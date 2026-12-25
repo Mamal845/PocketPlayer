@@ -175,11 +175,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
@@ -195,7 +199,7 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 
 @Immutable
-private data class AudioTrack(
+internal data class AudioTrack(
     val id: Long,
     val title: String,
     val artist: String,
@@ -504,6 +508,19 @@ private fun PocketApp(player: Player?) {
     var durationMs by remember { mutableLongStateOf(0L) }
     var toastMessage by remember { mutableStateOf<String?>(null) }
 
+    var playlists by remember { mutableStateOf(loadPlaylists(context)) }
+    var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
+    var addToPlaylistTrack by remember { mutableStateOf<AudioTrack?>(null) }
+    var showCreatePlaylistDialog by remember { mutableStateOf(false) }
+    var createAndAddTrack by remember { mutableStateOf<AudioTrack?>(null) }
+    var renameTargetPlaylist by remember { mutableStateOf<UserPlaylist?>(null) }
+    var deleteTargetPlaylist by remember { mutableStateOf<UserPlaylist?>(null) }
+
+    fun updatePlaylists(next: List<UserPlaylist>) {
+        playlists = next
+        savePlaylists(context, next)
+    }
+
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { }
@@ -605,8 +622,17 @@ private fun PocketApp(player: Player?) {
     }
     val currentTrackId = currentTrack?.id
 
-    val currentArtwork by produceState<ArtworkData?>(initialValue = null, key1 = currentTrack?.uri) {
-        value = currentTrack?.uri?.let { MetadataLoader.loadArtwork(context, it) }
+    val currentArtworkUri = currentTrack?.uri
+    val cachedCurrentArtwork = remember(currentArtworkUri) {
+        currentArtworkUri?.let { MetadataLoader.getCachedArtwork(it, maxDimPx = 512, includePalette = true) }
+    }
+    var currentArtwork by remember(currentArtworkUri) {
+        mutableStateOf(cachedCurrentArtwork)
+    }
+    LaunchedEffect(currentArtworkUri) {
+        if (currentArtwork == null && currentArtworkUri != null) {
+            currentArtwork = MetadataLoader.loadArtwork(context, currentArtworkUri, maxDimPx = 512, includePalette = true)
+        }
     }
     val ambientTarget = currentArtwork?.dominantColor ?: DefaultAmbient
     val ambientColor by animateColorAsState(
@@ -959,8 +985,8 @@ private fun PocketApp(player: Player?) {
 
     val activeScrollState = when (tab) {
         0 -> homeListState
-        1 -> libraryListState
-        else -> searchListState
+        1 -> searchListState
+        else -> libraryListState
     }
 
     var isScrollingDown by remember { mutableStateOf(false) }
@@ -990,13 +1016,28 @@ private fun PocketApp(player: Player?) {
     val navInsetBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val listBottomPadding = navInsetBottom + if (currentTrack != null) 192.dp else 112.dp
 
-    BackHandler(enabled = glassSheetOpen || queueSheetOpen || fullPlayerOpen) {
-        if (glassSheetOpen) {
-            glassSheetOpen = false
-        } else if (queueSheetOpen) {
-            queueSheetOpen = false
-        } else if (fullPlayerOpen) {
-            fullPlayerOpen = false
+    BackHandler(
+        enabled = deleteTargetPlaylist != null ||
+            renameTargetPlaylist != null ||
+            showCreatePlaylistDialog ||
+            addToPlaylistTrack != null ||
+            glassSheetOpen ||
+            queueSheetOpen ||
+            fullPlayerOpen ||
+            selectedPlaylistId != null
+    ) {
+        when {
+            deleteTargetPlaylist != null -> deleteTargetPlaylist = null
+            renameTargetPlaylist != null -> renameTargetPlaylist = null
+            showCreatePlaylistDialog -> {
+                showCreatePlaylistDialog = false
+                createAndAddTrack = null
+            }
+            addToPlaylistTrack != null -> addToPlaylistTrack = null
+            glassSheetOpen -> glassSheetOpen = false
+            queueSheetOpen -> queueSheetOpen = false
+            fullPlayerOpen -> fullPlayerOpen = false
+            selectedPlaylistId != null -> selectedPlaylistId = null
         }
     }
 
@@ -1054,25 +1095,14 @@ private fun PocketApp(player: Player?) {
                             listState = homeListState,
                             onScan = ::scanNow,
                             onPick = onHomePick,
+                            onOpenSettings = { glassSheetOpen = true },
                             onPlay = onHomePlay,
                             onToggleLike = ::toggleLike,
                             onPlayNext = ::playNextFromQueue,
                             onAddToQueue = ::addToQueueEnd
                         )
 
-                        1 -> LibraryTab(
-                            tracks = tracks,
-                            currentTrackId = currentTrackId,
-                            isPlaying = isPlaying,
-                            bottomPadding = listBottomPadding,
-                            listState = libraryListState,
-                            onPlay = { visibleList, track -> playFromList(visibleList, track) },
-                            onToggleLike = ::toggleLike,
-                            onPlayNext = ::playNextFromQueue,
-                            onAddToQueue = ::addToQueueEnd
-                        )
-
-                        else -> {
+                        1 -> {
                             val filtered = tracks.filter {
                                 "${it.title} ${it.artist} ${it.album} ${it.format}".contains(query, ignoreCase = true)
                             }
@@ -1090,6 +1120,31 @@ private fun PocketApp(player: Player?) {
                                 onAddToQueue = ::addToQueueEnd
                             )
                         }
+
+                        else -> LibraryTab(
+                            tracks = tracks,
+                            playlists = playlists,
+                            selectedPlaylistId = selectedPlaylistId,
+                            onSelectPlaylist = { selectedPlaylistId = it },
+                            onCreatePlaylistClick = {
+                                createAndAddTrack = null
+                                showCreatePlaylistDialog = true
+                            },
+                            onRenamePlaylistClick = { renameTargetPlaylist = it },
+                            onDeletePlaylistClick = { deleteTargetPlaylist = it },
+                            onRemoveTrackFromPlaylist = { playlistId, track ->
+                                updatePlaylists(removeTrackFromPlaylist(playlists, playlistId, track.playlistKey()))
+                                showFeedback("Removed from playlist")
+                            },
+                            currentTrackId = currentTrackId,
+                            isPlaying = isPlaying,
+                            bottomPadding = listBottomPadding,
+                            listState = libraryListState,
+                            onPlay = { visibleList, track -> playFromList(visibleList, track) },
+                            onToggleLike = ::toggleLike,
+                            onPlayNext = ::playNextFromQueue,
+                            onAddToQueue = ::addToQueueEnd
+                        )
                     }
                 }
             }
@@ -1111,13 +1166,13 @@ private fun PocketApp(player: Player?) {
                         val activeTabInteraction = remember { MutableInteractionSource() }
                         val activeTabName = when (tab) {
                             0 -> "Home"
-                            1 -> "Library"
-                            else -> "Search"
+                            1 -> "Search"
+                            else -> "Library"
                         }
                         val activeTabIcon = when (tab) {
                             0 -> Icons.Rounded.Home
-                            1 -> Icons.Rounded.LibraryMusic
-                            else -> Icons.Rounded.Search
+                            1 -> Icons.Rounded.Search
+                            else -> Icons.Rounded.LibraryMusic
                         }
                         Box(
                             modifier = Modifier
@@ -1200,12 +1255,6 @@ private fun PocketApp(player: Player?) {
                 hasMiniPlayer -> 90.dp
                 else -> 84.dp
             }
-            GlassStyleSettingsButton(
-                visible = !fullPlayerOpen && !queueSheetOpen && !glassSheetOpen,
-                bottomOffset = glassControlsBottomOffset,
-                modifier = Modifier.align(Alignment.BottomEnd),
-                onClick = { glassSheetOpen = true }
-            )
 
             GlassStylePickerOverlay(
                 visible = glassSheetOpen && !fullPlayerOpen && !queueSheetOpen,
@@ -1244,7 +1293,8 @@ private fun PocketApp(player: Player?) {
                         },
                         onToggleShuffle = ::toggleShuffle,
                         onToggleRepeat = ::cycleRepeatMode,
-                        onToggleLike = { toggleLike(track) }
+                        onToggleLike = { toggleLike(track) },
+                        onAddToPlaylist = { addToPlaylistTrack = track }
                     )
                 }
             }
@@ -1261,6 +1311,83 @@ private fun PocketApp(player: Player?) {
                 onRemoveItem = ::removeQueueItem,
                 onClearUpNext = ::clearUpNext
             )
+
+            addToPlaylistTrack?.let { targetTrack ->
+                AddToPlaylistDialog(
+                    track = targetTrack,
+                    playlists = playlists,
+                    onCreateNew = {
+                        createAndAddTrack = targetTrack
+                        addToPlaylistTrack = null
+                        showCreatePlaylistDialog = true
+                    },
+                    onSelectPlaylist = { playlist ->
+                        val key = targetTrack.playlistKey()
+                        val alreadyIn = playlist.trackIds.contains(key)
+                        if (!alreadyIn) {
+                            updatePlaylists(addTrackToPlaylist(playlists, playlist.id, key))
+                            showFeedback("Added to ${playlist.name}")
+                        } else {
+                            showFeedback("Already in ${playlist.name}")
+                        }
+                        addToPlaylistTrack = null
+                    },
+                    onDismiss = { addToPlaylistTrack = null }
+                )
+            }
+
+            if (showCreatePlaylistDialog) {
+                PlaylistNameDialog(
+                    title = "Create Playlist",
+                    confirmLabel = "Create",
+                    onConfirm = { name ->
+                        val (nextList, created) = createPlaylistAndReturn(playlists, name)
+                        val pendingTrack = createAndAddTrack
+                        if (created != null && pendingTrack != null) {
+                            updatePlaylists(addTrackToPlaylist(nextList, created.id, pendingTrack.playlistKey()))
+                            showFeedback("Added to ${created.name}")
+                        } else {
+                            updatePlaylists(nextList)
+                            if (created != null) showFeedback("Playlist created")
+                        }
+                        createAndAddTrack = null
+                        showCreatePlaylistDialog = false
+                    },
+                    onDismiss = {
+                        createAndAddTrack = null
+                        showCreatePlaylistDialog = false
+                    }
+                )
+            }
+
+            renameTargetPlaylist?.let { target ->
+                PlaylistNameDialog(
+                    title = "Rename Playlist",
+                    confirmLabel = "Save",
+                    initialName = target.name,
+                    onConfirm = { newName ->
+                        updatePlaylists(renamePlaylist(playlists, target.id, newName))
+                        showFeedback("Playlist renamed")
+                        renameTargetPlaylist = null
+                    },
+                    onDismiss = { renameTargetPlaylist = null }
+                )
+            }
+
+            deleteTargetPlaylist?.let { target ->
+                DeletePlaylistConfirmDialog(
+                    playlistName = target.name,
+                    onConfirm = {
+                        updatePlaylists(deletePlaylist(playlists, target.id))
+                        if (selectedPlaylistId == target.id) {
+                            selectedPlaylistId = null
+                        }
+                        showFeedback("Playlist deleted")
+                        deleteTargetPlaylist = null
+                    },
+                    onDismiss = { deleteTargetPlaylist = null }
+                )
+            }
 
             AnimatedVisibility(
                 visible = toastMessage != null,
@@ -1476,6 +1603,7 @@ private fun HomeTab(
     listState: LazyListState,
     onScan: () -> Unit,
     onPick: () -> Unit,
+    onOpenSettings: () -> Unit,
     onPlay: (AudioTrack) -> Unit,
     onToggleLike: (AudioTrack) -> Unit,
     onPlayNext: (AudioTrack) -> Unit,
@@ -1493,12 +1621,33 @@ private fun HomeTab(
         return
     }
 
-    val greeting = remember {
+    fun currentGreeting(): String {
         val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
-        when {
-            hour < 12 -> "Good morning"
-            hour < 17 -> "Good afternoon"
-            else -> "Good evening"
+        return when (hour) {
+            in 5..11 -> "Good morning"
+            in 12..16 -> "Good afternoon"
+            in 17..20 -> "Good evening"
+            else -> "Good night"
+        }
+    }
+
+    var greeting by remember { mutableStateOf(currentGreeting()) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val updated = currentGreeting()
+                if (updated != greeting) greeting = updated
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000L)
+            val updated = currentGreeting()
+            if (updated != greeting) greeting = updated
         }
     }
 
@@ -1523,7 +1672,10 @@ private fun HomeTab(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     Text(
                         text = greeting,
                         style = MaterialTheme.typography.headlineMedium,
@@ -1536,24 +1688,31 @@ private fun HomeTab(
                         color = Color.White.copy(alpha = 0.55f)
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .glassSurface(shape = PillShape, active = true, tintColor = Color(0xFFFF7A00))
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    contentAlignment = Alignment.Center
+                Spacer(Modifier.width(8.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Box(
+                        modifier = Modifier
+                            .glassSurface(shape = PillShape, active = true, tintColor = Color(0xFFFF7A00))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Text(text = "🔥", fontSize = 14.sp)
-                        Text(
-                            text = "5 day streak",
-                            color = Color.White,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(text = "🔥", fontSize = 14.sp)
+                            Text(
+                                text = "5 day streak",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
+                    GlassStyleSettingsButton(onClick = onOpenSettings)
                 }
             }
         }
@@ -1925,6 +2084,13 @@ private fun GoToTile(
 @Composable
 private fun LibraryTab(
     tracks: List<AudioTrack>,
+    playlists: List<UserPlaylist>,
+    selectedPlaylistId: String?,
+    onSelectPlaylist: (String?) -> Unit,
+    onCreatePlaylistClick: () -> Unit,
+    onRenamePlaylistClick: (UserPlaylist) -> Unit,
+    onDeletePlaylistClick: (UserPlaylist) -> Unit,
+    onRemoveTrackFromPlaylist: (String, AudioTrack) -> Unit,
     currentTrackId: Long?,
     isPlaying: Boolean,
     bottomPadding: Dp,
@@ -1934,29 +2100,68 @@ private fun LibraryTab(
     onPlayNext: (AudioTrack) -> Unit,
     onAddToQueue: (AudioTrack) -> Unit
 ) {
-    var likedOnly by remember { mutableStateOf(false) }
-    val displayed = if (likedOnly) tracks.filter { it.liked } else tracks
+    // 0 = All, 1 = Liked, 2 = Playlists
+    var filterMode by remember { mutableIntStateOf(0) }
+    val selectedPlaylist = selectedPlaylistId?.let { id -> playlists.firstOrNull { it.id == id } }
+
+    if (selectedPlaylist != null) {
+        PlaylistDetailView(
+            playlist = selectedPlaylist,
+            allTracks = tracks,
+            currentTrackId = currentTrackId,
+            isPlaying = isPlaying,
+            bottomPadding = bottomPadding,
+            onBack = { onSelectPlaylist(null) },
+            onPlayAll = { list ->
+                list.firstOrNull()?.let { first -> onPlay(list, first) }
+            },
+            onPlayTrack = { list, track -> onPlay(list, track) },
+            onRemoveTrack = { track -> onRemoveTrackFromPlaylist(selectedPlaylist.id, track) },
+            onRename = { onRenamePlaylistClick(selectedPlaylist) },
+            onDelete = { onDeletePlaylistClick(selectedPlaylist) }
+        )
+        return
+    }
+
+    val displayed = when (filterMode) {
+        1 -> tracks.filter { it.liked }
+        else -> tracks
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             GlassFilterPill(
                 label = "All (${tracks.size})",
-                selected = !likedOnly,
-                onClick = { likedOnly = false }
+                selected = filterMode == 0,
+                onClick = { filterMode = 0 }
             )
             GlassFilterPill(
                 label = "Liked (${tracks.count { it.liked }})",
-                selected = likedOnly,
-                onClick = { likedOnly = true }
+                selected = filterMode == 1,
+                onClick = { filterMode = 1 }
+            )
+            GlassFilterPill(
+                label = "Playlists (${playlists.size})",
+                selected = filterMode == 2,
+                onClick = { filterMode = 2 }
             )
         }
 
         Spacer(Modifier.height(14.dp))
 
-        if (displayed.isEmpty()) {
+        if (filterMode == 2) {
+            PlaylistsSectionContent(
+                playlists = playlists,
+                bottomPadding = bottomPadding,
+                onCreateClick = onCreatePlaylistClick,
+                onOpenPlaylist = { onSelectPlaylist(it.id) },
+                onRenamePlaylist = onRenamePlaylistClick,
+                onDeletePlaylist = onDeletePlaylistClick
+            )
+        } else if (displayed.isEmpty()) {
             EmptyStateCard(
-                title = if (likedOnly) "No liked songs" else "Library is empty",
-                subtitle = if (likedOnly) "Tap the heart on any song to keep favorites here." else "Tap Scan in the top bar to load music from your device."
+                title = if (filterMode == 1) "No liked songs" else "Library is empty",
+                subtitle = if (filterMode == 1) "Tap the heart on any song to keep favorites here." else "Tap Scan in the top bar to load music from your device."
             )
         } else {
             LazyColumn(
@@ -2239,21 +2444,27 @@ private fun TrackArtwork(
 ) {
     val context = LocalContext.current
     val targetMaxDimPx = if (size <= 140.dp) 256 else 512
-    val cachedArtwork = remember(uri, targetMaxDimPx) {
-        MetadataLoader.getCachedArtwork(uri, targetMaxDimPx)
+    val includePalette = false
+    val cachedArtwork = remember(uri, targetMaxDimPx, includePalette) {
+        MetadataLoader.getCachedArtwork(uri, targetMaxDimPx, includePalette)
     }
-    val artwork by produceState<ArtworkData?>(initialValue = cachedArtwork, key1 = uri, key2 = targetMaxDimPx) {
-        if (value == null) {
-            value = MetadataLoader.loadArtwork(
+    var artwork by remember(uri, targetMaxDimPx, includePalette) {
+        mutableStateOf(cachedArtwork)
+    }
+    LaunchedEffect(uri, targetMaxDimPx, includePalette) {
+        if (artwork == null) {
+            artwork = MetadataLoader.loadArtwork(
                 context = context,
                 uri = uri,
                 maxDimPx = targetMaxDimPx,
-                includePalette = false
+                includePalette = includePalette
             )
         }
     }
     val bitmap = artwork?.bitmap
-    val imageBitmap = remember(bitmap) { bitmap?.asImageBitmap() }
+    val imageBitmap = remember(uri, targetMaxDimPx, includePalette, bitmap) {
+        bitmap?.asImageBitmap()
+    }
 
     Box(
         modifier = modifier
@@ -2547,8 +2758,8 @@ private fun LiquidGlassNavBar(
 ) {
     val items = listOf(
         "Home" to Icons.Rounded.Home,
-        "Library" to Icons.Rounded.LibraryMusic,
-        "Search" to Icons.Rounded.Search
+        "Search" to Icons.Rounded.Search,
+        "Library" to Icons.Rounded.LibraryMusic
     )
 
     BoxWithConstraints(
@@ -2650,7 +2861,8 @@ private fun FullPlayerOverlay(
     onSeek: (Long) -> Unit,
     onToggleShuffle: () -> Unit,
     onToggleRepeat: () -> Unit,
-    onToggleLike: () -> Unit
+    onToggleLike: () -> Unit,
+    onAddToPlaylist: () -> Unit
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -2662,8 +2874,16 @@ private fun FullPlayerOverlay(
     val dragOffset by rememberUpdatedState(dragOffsetY)
     val dragTarget = with(density) { 120.dp.toPx() }
 
-    val artwork by produceState<ArtworkData?>(initialValue = null, key1 = track.uri) {
-        value = MetadataLoader.loadArtwork(context, track.uri, maxDimPx = 512)
+    val cachedArtwork = remember(track.uri) {
+        MetadataLoader.getCachedArtwork(track.uri, maxDimPx = 512, includePalette = true)
+    }
+    var artwork by remember(track.uri) {
+        mutableStateOf(cachedArtwork)
+    }
+    LaunchedEffect(track.uri) {
+        if (artwork == null) {
+            artwork = MetadataLoader.loadArtwork(context, track.uri, maxDimPx = 512, includePalette = true)
+        }
     }
     val lyricsData by produceState<LyricsData>(initialValue = LyricsData.None, key1 = track.uri) {
         value = MetadataLoader.loadLyrics(context, track.uri)
@@ -2795,8 +3015,6 @@ private fun FullPlayerOverlay(
                         )
                     }
 
-                    FormatTag(format = track.format, active = true)
-
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -2841,20 +3059,50 @@ private fun FullPlayerOverlay(
                             )
                         }
 
-                        val likeInteraction = remember { MutableInteractionSource() }
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .liquidClickable(interactionSource = likeInteraction, shape = PillShape, type = LiquidType.ICON, onClick = onToggleLike)
-                                .liquidGlass(PillShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (track.liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                contentDescription = "Like",
-                                tint = if (track.liked) Color(0xFFFB7185) else Color.White,
-                                modifier = Modifier.size(19.dp)
-                            )
+                        Box {
+                            var moreMenuExpanded by remember { mutableStateOf(false) }
+                            val moreInteraction = remember { MutableInteractionSource() }
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .liquidClickable(
+                                        interactionSource = moreInteraction,
+                                        shape = PillShape,
+                                        type = LiquidType.ICON,
+                                        onClick = { moreMenuExpanded = true }
+                                    )
+                                    .liquidGlass(PillShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MoreVert,
+                                    contentDescription = "More",
+                                    tint = Color.White.copy(alpha = 0.90f),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = moreMenuExpanded,
+                                onDismissRequest = { moreMenuExpanded = false },
+                                offset = DpOffset(x = 0.dp, y = 6.dp),
+                                containerColor = Color(0xF015151C),
+                                shape = RoundedCornerShape(16.dp)
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Add to playlist", color = Color.White) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PlaylistAdd,
+                                            contentDescription = null,
+                                            tint = AccentSky
+                                        )
+                                    },
+                                    onClick = {
+                                        moreMenuExpanded = false
+                                        onAddToPlaylist()
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -2965,30 +3213,6 @@ private fun FullPlayerOverlay(
                             modifier = Modifier.size(19.dp)
                         )
                     }
-                    Spacer(Modifier.width(8.dp))
-                    Box {
-                        var moreMenuExpanded by remember { mutableStateOf(false) }
-                        val moreInteraction = remember { MutableInteractionSource() }
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .liquidClickable(interactionSource = moreInteraction, shape = CircleShape, type = LiquidType.ICON, onClick = { moreMenuExpanded = true })
-                                .glassSurface(shape = CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Rounded.MoreVert, contentDescription = "More", tint = Color.White, modifier = Modifier.size(20.dp))
-                        }
-                        DropdownMenu(
-                            expanded = moreMenuExpanded,
-                            onDismissRequest = { moreMenuExpanded = false },
-                            containerColor = Color(0xF015151C)
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Open Queue", color = Color.White) },
-                                onClick = { moreMenuExpanded = false; onOpenQueue() }
-                            )
-                        }
-                    }
                 }
                 Spacer(Modifier.height(10.dp))
                 if (!showLyrics) {
@@ -3016,24 +3240,20 @@ private fun FullPlayerOverlay(
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val pillInteraction = remember { MutableInteractionSource() }
                     Box(
                         modifier = Modifier
-                            .liquidClickable(
-                                interactionSource = pillInteraction,
-                                shape = PillShape,
-                                type = LiquidType.CARD,
-                                onClick = { showLyrics = !showLyrics }
-                            )
-                            .glassSurface(shape = PillShape, active = showLyrics)
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                            .glassSurface(shape = PillShape, active = true)
+                            .padding(horizontal = 14.dp, vertical = 5.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = if (showLyrics) "Cover Art" else "Lyrics",
-                            color = if (showLyrics) AccentSky else Color.White,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold
+                            text = track.format.uppercase(Locale.ROOT),
+                            color = Color.White.copy(alpha = 0.90f),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.0.sp,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
