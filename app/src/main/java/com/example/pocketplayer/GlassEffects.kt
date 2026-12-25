@@ -227,7 +227,7 @@ half4 main(float2 fragCoord) {
     float2 halfSize = safeSize * 0.5;
     float minHalf = max(min(halfSize.x, halfSize.y), 0.0);
     float r = clamp(cornerRadius, 0.0, minHalf);
-    float margin = max(refractionMargin, 0.001);
+    float margin = clamp(refractionMargin, 0.001, max(minHalf * 0.62, 0.001));
 
     float2 p = fragCoord - halfSize;
     float dist = sdRoundedBox(p, halfSize, r);
@@ -295,7 +295,7 @@ half4 main(float2 fragCoord) {
     float2 halfSize = safeSize * 0.5;
     float minHalf = max(min(halfSize.x, halfSize.y), 0.0);
     float r = clamp(cornerRadius, 0.0, minHalf);
-    float margin = clamp(refractionMargin, 0.001, max(minHalf, 0.001));
+    float margin = clamp(refractionMargin, 0.001, max(minHalf * 0.62, 0.001));
 
     float2 localCoord = fragCoord - safeOffset;
     float2 p = localCoord - halfSize;
@@ -411,8 +411,10 @@ private object GlassEffectApi33 {
             ?: android.graphics.RuntimeShader(LIQUID_GLASS_AGSL).also { cache.runtimeShader = it }
         val safeW = widthPx.coerceAtLeast(1).toFloat()
         val safeH = heightPx.coerceAtLeast(1).toFloat()
-        val safeRadius = cornerRadiusPx.coerceIn(0f, minOf(safeW, safeH) * 0.5f)
-        val safeMargin = refractionMarginPx.coerceAtLeast(1f)
+        val minHalf = minOf(safeW, safeH) * 0.5f
+        val safeRadius = cornerRadiusPx.coerceIn(0f, minHalf)
+        val adaptiveMaxMargin = (minHalf * 0.62f).coerceAtLeast(1f)
+        val safeMargin = refractionMarginPx.coerceIn(1f, adaptiveMaxMargin)
         shader.setFloatUniform("size", safeW, safeH)
         shader.setFloatUniform("cornerRadius", safeRadius)
         shader.setFloatUniform("refractionMargin", safeMargin)
@@ -437,7 +439,8 @@ private object GlassEffectApi33 {
         val safeBleed = bleedPx.coerceAtLeast(0).toFloat()
         val minHalf = minOf(safeW, safeH) * 0.5f
         val safeRadius = cornerRadiusPx.coerceIn(0f, minHalf)
-        val safeMargin = refractionMarginPx.coerceIn(1f, minHalf.coerceAtLeast(1f))
+        val adaptiveMaxMargin = (minHalf * 0.62f).coerceAtLeast(1f)
+        val safeMargin = refractionMarginPx.coerceIn(1f, adaptiveMaxMargin)
         // Snapshot all shader uniforms BEFORE createRuntimeShaderEffect.
         shader.setFloatUniform("size", safeW, safeH)
         shader.setFloatUniform("contentOffset", safeBleed, safeBleed)
@@ -904,7 +907,7 @@ internal fun GlassStylePickerOverlay(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "Mini-Player Glass",
+                            text = "Glass Style",
                             color = Color.White,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold

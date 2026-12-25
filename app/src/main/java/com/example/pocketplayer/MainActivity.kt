@@ -2615,9 +2615,10 @@ private fun MiniPlayerCard(
     onNext: () -> Unit
 ) {
     val miniInteraction = remember { MutableInteractionSource() }
-    val cardShape = RoundedCornerShape(22.dp)
+    val cardShape = CircleShape
     val glassStyle = LocalGlassStyle.current
     val clearTextShadow = rememberClearTextShadow(glassStyle)
+    val isLensGlass = glassStyle == GlassStyle.LIQUID || glassStyle == GlassStyle.CLEAR
 
     Box(
         modifier = Modifier
@@ -2631,7 +2632,7 @@ private fun MiniPlayerCard(
                 .experimentalGlassBackdrop(
                     style = glassStyle,
                     shape = cardShape,
-                    cornerRadius = 22.dp
+                    cornerRadius = 999.dp
                 )
         )
         Column(
@@ -2642,14 +2643,14 @@ private fun MiniPlayerCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 10.dp, top = 10.dp, bottom = 8.dp),
+                .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             TrackArtwork(
                 uri = track.uri,
-                size = 42.dp,
-                corner = 12.dp,
+                size = 44.dp,
+                corner = 22.dp,
                 isActive = true,
                 isPlaying = isPlaying,
                 showEqualizerOverlay = isPlaying
@@ -2684,15 +2685,22 @@ private fun MiniPlayerCard(
                 Box(
                     modifier = Modifier
                         .size(34.dp)
-                        .liquidClickable(interactionSource = queueInteraction, shape = PillShape, type = LiquidType.ICON, onClick = onOpenQueue)
-                        .liquidGlass(shape = PillShape)
-                        .clearGlassIconScrim(glassStyle, PillShape),
+                        .liquidClickable(interactionSource = queueInteraction, shape = CircleShape, type = LiquidType.ICON, onClick = onOpenQueue)
+                        .then(
+                            if (isLensGlass) {
+                                Modifier
+                                    .clearGlassIconScrim(glassStyle, CircleShape)
+                                    .border(0.8.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                            } else {
+                                Modifier.liquidGlass(shape = CircleShape)
+                            }
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.QueueMusic,
                         contentDescription = "Queue",
-                        tint = Color.White.copy(alpha = 0.90f),
+                        tint = Color.White.copy(alpha = 0.92f),
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -2701,11 +2709,11 @@ private fun MiniPlayerCard(
                 Box(
                     modifier = Modifier
                         .size(38.dp)
-                        .liquidClickable(interactionSource = playInteraction, shape = PillShape, type = LiquidType.ICON, onClick = onTogglePlay)
-                        .clip(PillShape)
-                        .background(Color.White.copy(alpha = 0.16f))
-                        .clearGlassIconScrim(glassStyle, PillShape)
-                        .border(1.1.dp, Color.White.copy(alpha = 0.70f), PillShape),
+                        .liquidClickable(interactionSource = playInteraction, shape = CircleShape, type = LiquidType.ICON, onClick = onTogglePlay)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = if (isLensGlass) 0.12f else 0.16f))
+                        .clearGlassIconScrim(glassStyle, CircleShape)
+                        .border(0.9.dp, Color.White.copy(alpha = if (isLensGlass) 0.55f else 0.70f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     PlayPauseMorphIcon(
@@ -2719,9 +2727,16 @@ private fun MiniPlayerCard(
                 Box(
                     modifier = Modifier
                         .size(34.dp)
-                        .liquidClickable(interactionSource = nextInteraction, shape = PillShape, type = LiquidType.ICON, onClick = onNext)
-                        .liquidGlass(shape = PillShape)
-                        .clearGlassIconScrim(glassStyle, PillShape),
+                        .liquidClickable(interactionSource = nextInteraction, shape = CircleShape, type = LiquidType.ICON, onClick = onNext)
+                        .then(
+                            if (isLensGlass) {
+                                Modifier
+                                    .clearGlassIconScrim(glassStyle, CircleShape)
+                                    .border(0.8.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                            } else {
+                                Modifier.liquidGlass(shape = CircleShape)
+                            }
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -2737,11 +2752,11 @@ private fun MiniPlayerCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 9.dp)
-                .height(3.5.dp)
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 7.dp)
+                .height(2.5.dp)
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.35f))
+                .background(Color.White.copy(alpha = 0.30f))
         ) {
             Box(
                 modifier = Modifier
@@ -2760,86 +2775,94 @@ private fun LiquidGlassNavBar(
     selectedTab: Int,
     onSelectTab: (Int) -> Unit
 ) {
+    val glassStyle = LocalGlassStyle.current
+    val clearTextShadow = rememberClearTextShadow(glassStyle)
     val items = listOf(
         "Home" to Icons.Rounded.Home,
         "Search" to Icons.Rounded.Search,
         "Library" to Icons.Rounded.LibraryMusic
     )
 
-    BoxWithConstraints(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(60.dp)
-            .clip(PillShape)
-            .background(Color(0xD8101015))
-            .background(Color.White.copy(alpha = 0.06f))
-            .border(
-                width = 0.8.dp,
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.34f),
-                        Color.White.copy(alpha = 0.10f),
-                        Color.White.copy(alpha = 0.24f)
-                    ),
-                    start = Offset.Zero,
-                    end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
-                ),
-                shape = PillShape
-            )
-            .padding(4.dp)
+            .glassOuterShadow(style = glassStyle, shape = PillShape)
     ) {
-        val tabWidth = maxWidth / items.size
-        val pillOffset by animateDpAsState(
-            targetValue = tabWidth * selectedTab,
-            animationSpec = IosSpringDp,
-            label = "navPillOffset"
-        )
-
         Box(
             modifier = Modifier
-                .offset(x = pillOffset)
-                .width(tabWidth)
-                .fillMaxHeight()
-                .clip(PillShape)
-                .background(Color.White.copy(alpha = 0.06f))
-                .border(
-                    width = 0.8.dp,
-                    color = Color.White.copy(alpha = 0.18f),
-                    shape = PillShape
+                .matchParentSize()
+                .experimentalGlassBackdrop(
+                    style = glassStyle,
+                    shape = PillShape,
+                    cornerRadius = 999.dp
                 )
         )
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(PillShape)
+                .padding(4.dp)
+        ) {
+            val tabWidth = maxWidth / items.size
+            val pillOffset by animateDpAsState(
+                targetValue = tabWidth * selectedTab,
+                animationSpec = IosSpringDp,
+                label = "navPillOffset"
+            )
 
-        Row(modifier = Modifier.fillMaxSize()) {
-            items.forEachIndexed { index, (label, icon) ->
-                val selected = index == selectedTab
-                val contentColor by animateColorAsState(
-                    targetValue = if (selected) Color.White else Color.White.copy(alpha = 0.64f),
-                    animationSpec = tween(200),
-                    label = "navTint_$index"
-                )
-                val navInteraction = remember { MutableInteractionSource() }
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .liquidClickable(interactionSource = navInteraction, shape = PillShape, type = LiquidType.ROW, onClick = { onSelectTab(index) })
-                        .clip(PillShape),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = label,
-                        tint = contentColor,
-                        modifier = Modifier.size(19.dp)
+            Box(
+                modifier = Modifier
+                    .offset(x = pillOffset)
+                    .width(tabWidth)
+                    .fillMaxHeight()
+                    .clip(PillShape)
+                    .background(Color.White.copy(alpha = 0.10f))
+                    .border(
+                        width = 0.75.dp,
+                        color = Color.White.copy(alpha = 0.22f),
+                        shape = PillShape
                     )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = label,
-                        color = contentColor,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+            )
+
+            Row(modifier = Modifier.fillMaxSize()) {
+                items.forEachIndexed { index, (label, icon) ->
+                    val selected = index == selectedTab
+                    val contentColor by animateColorAsState(
+                        targetValue = if (selected) Color.White else Color.White.copy(alpha = 0.72f),
+                        animationSpec = tween(200),
+                        label = "navTint_$index"
                     )
+                    val navInteraction = remember { MutableInteractionSource() }
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .liquidClickable(interactionSource = navInteraction, shape = PillShape, type = LiquidType.ROW, onClick = { onSelectTab(index) })
+                            .clip(PillShape),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = label,
+                            tint = contentColor,
+                            modifier = Modifier.size(19.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = label,
+                            color = contentColor,
+                            style = if (clearTextShadow != null) {
+                                MaterialTheme.typography.labelLarge.copy(shadow = clearTextShadow)
+                            } else {
+                                MaterialTheme.typography.labelLarge
+                            },
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
         }
@@ -2924,6 +2947,10 @@ private fun FullPlayerOverlay(
         track.artist
     }
 
+    val glassStyle = LocalGlassStyle.current
+    val clearTextShadow = rememberClearTextShadow(glassStyle)
+    val playerBackdropState = rememberGlassBackdropState()
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -2947,42 +2974,51 @@ private fun FullPlayerOverlay(
                     onDragCancel = { dragOffsetY = 0f }
                 )
             }
-            .drawBehind {
-                drawRect(Color(0xFF050508))
-                drawRect(
-                    Brush.linearGradient(
-                        colors = listOf(bgTop, bgMid, bgEnd),
-                        start = Offset.Zero,
-                        end = Offset(size.width, size.height)
-                    ),
-                    alpha = 0.34f
-                )
-                val phase = orbPhase
-                val breath = orbBreath
-                val radius = size.width * (0.46f + 0.05f * breath)
-                val points = listOf(
-                    Offset(size.width * (0.18f + 0.16f * phase), size.height * (0.22f + 0.08f * (1f - phase))),
-                    Offset(size.width * (0.80f - 0.12f * phase), size.height * (0.52f + 0.08f * phase)),
-                    Offset(size.width * (0.40f + 0.12f * phase), size.height * (0.88f - 0.08f * phase))
-                )
-                listOf(bgTop, bgMid, bgEnd).forEachIndexed { index, color ->
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(color.copy(alpha = 0.24f * breath), color.copy(alpha = 0.08f), Color.Transparent),
-                            center = points[index],
-                            radius = radius
-                        ),
-                        radius = radius,
-                        center = points[index]
-                    )
-                }
-            }
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 12.dp)
     ) {
+        // Dedicated ambient background layer captured by playerBackdropState (no seekbar/timer inside).
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .glassBackdropSource(playerBackdropState)
+                .drawBehind {
+                    drawRect(Color.Black)
+                    drawRect(
+                        Brush.linearGradient(
+                            colors = listOf(bgTop, bgMid, bgEnd),
+                            start = Offset.Zero,
+                            end = Offset(size.width, size.height)
+                        ),
+                        alpha = 0.34f
+                    )
+                    val phase = orbPhase
+                    val breath = orbBreath
+                    val radius = size.width * (0.46f + 0.05f * breath)
+                    val points = listOf(
+                        Offset(size.width * (0.18f + 0.16f * phase), size.height * (0.22f + 0.08f * (1f - phase))),
+                        Offset(size.width * (0.80f - 0.12f * phase), size.height * (0.52f + 0.08f * phase)),
+                        Offset(size.width * (0.40f + 0.12f * phase), size.height * (0.88f - 0.08f * phase))
+                    )
+                    listOf(bgTop, bgMid, bgEnd).forEachIndexed { index, color ->
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(color.copy(alpha = 0.24f * breath), color.copy(alpha = 0.08f), Color.Transparent),
+                                center = points[index],
+                                radius = radius
+                            ),
+                            radius = radius,
+                            center = points[index]
+                        )
+                    }
+                }
+        )
+
+        CompositionLocalProvider(LocalGlassBackdropState provides playerBackdropState) {
         Column(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Column(
@@ -3008,8 +3044,9 @@ private fun FullPlayerOverlay(
                     Box(
                         modifier = Modifier
                             .size(40.dp)
-                            .liquidClickable(interactionSource = closeInteraction, shape = PillShape, type = LiquidType.ICON, onClick = onClose)
-                            .liquidGlass(PillShape),
+                            .liquidClickable(interactionSource = closeInteraction, shape = CircleShape, type = LiquidType.ICON, onClick = onClose)
+                            .experimentalGlassBackdrop(style = glassStyle, shape = CircleShape, cornerRadius = 999.dp)
+                            .clearGlassIconScrim(glassStyle, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -3029,14 +3066,13 @@ private fun FullPlayerOverlay(
                                 .size(40.dp)
                                 .liquidClickable(
                                     interactionSource = lyricsInteraction,
-                                    shape = PillShape,
+                                    shape = CircleShape,
                                     type = LiquidType.ICON,
                                     onClick = { showLyrics = !showLyrics }
                                 )
-                                .liquidGlass(
-                                    shape = PillShape,
-                                    tintColor = if (showLyrics) AccentSky else null
-                                ),
+                                .experimentalGlassBackdrop(style = glassStyle, shape = CircleShape, cornerRadius = 999.dp)
+                                .background(if (showLyrics) AccentSky.copy(alpha = 0.18f) else Color.Transparent, CircleShape)
+                                .clearGlassIconScrim(glassStyle, CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -3051,8 +3087,9 @@ private fun FullPlayerOverlay(
                         Box(
                             modifier = Modifier
                                 .size(40.dp)
-                                .liquidClickable(interactionSource = queueInteraction, shape = PillShape, type = LiquidType.ICON, onClick = onOpenQueue)
-                                .liquidGlass(PillShape),
+                                .liquidClickable(interactionSource = queueInteraction, shape = CircleShape, type = LiquidType.ICON, onClick = onOpenQueue)
+                                .experimentalGlassBackdrop(style = glassStyle, shape = CircleShape, cornerRadius = 999.dp)
+                                .clearGlassIconScrim(glassStyle, CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -3071,11 +3108,12 @@ private fun FullPlayerOverlay(
                                     .size(40.dp)
                                     .liquidClickable(
                                         interactionSource = moreInteraction,
-                                        shape = PillShape,
+                                        shape = CircleShape,
                                         type = LiquidType.ICON,
                                         onClick = { moreMenuExpanded = true }
                                     )
-                                    .liquidGlass(PillShape),
+                                    .experimentalGlassBackdrop(style = glassStyle, shape = CircleShape, cornerRadius = 999.dp)
+                                    .clearGlassIconScrim(glassStyle, CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
@@ -3207,7 +3245,8 @@ private fun FullPlayerOverlay(
                         modifier = Modifier
                             .size(38.dp)
                             .liquidClickable(interactionSource = heartInteraction, shape = CircleShape, type = LiquidType.ICON, onClick = onToggleLike)
-                            .glassSurface(shape = CircleShape),
+                            .experimentalGlassBackdrop(style = glassStyle, shape = CircleShape, cornerRadius = 999.dp)
+                            .clearGlassIconScrim(glassStyle, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -3246,14 +3285,18 @@ private fun FullPlayerOverlay(
                 ) {
                     Box(
                         modifier = Modifier
-                            .glassSurface(shape = PillShape, active = true)
+                            .experimentalGlassBackdrop(style = glassStyle, shape = PillShape, cornerRadius = 999.dp)
                             .padding(horizontal = 14.dp, vertical = 5.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = track.format.uppercase(Locale.ROOT),
-                            color = Color.White.copy(alpha = 0.90f),
-                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.92f),
+                            style = if (clearTextShadow != null) {
+                                MaterialTheme.typography.labelSmall.copy(shadow = clearTextShadow)
+                            } else {
+                                MaterialTheme.typography.labelSmall
+                            },
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 1.0.sp,
                             maxLines = 1,
@@ -3313,14 +3356,16 @@ private fun FullPlayerOverlay(
                     Box(
                         modifier = Modifier
                             .size(44.dp)
-                            .liquidClickable(interactionSource = prevInteraction, shape = CircleShape, type = LiquidType.ICON, onClick = onPrevious),
+                            .liquidClickable(interactionSource = prevInteraction, shape = CircleShape, type = LiquidType.ICON, onClick = onPrevious)
+                            .experimentalGlassBackdrop(style = glassStyle, shape = CircleShape, cornerRadius = 999.dp)
+                            .clearGlassIconScrim(glassStyle, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.FastRewind,
                             contentDescription = "Previous",
                             tint = Color.White,
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(28.dp)
                         )
                     }
 
@@ -3330,19 +3375,9 @@ private fun FullPlayerOverlay(
                             .size(66.dp)
                             .liquidClickable(interactionSource = playInteraction, shape = CircleShape, type = LiquidType.ICON, onClick = onTogglePlay)
                             .graphicsLayer { translationY = 1.5.dp.toPx() }
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.16f))
-                            .border(
-                                width = 1.2.dp,
-                                brush = Brush.linearGradient(
-                                    colors = listOf(
-                                        Color.White.copy(alpha = 0.85f),
-                                        Color.White.copy(alpha = 0.28f),
-                                        Color.White.copy(alpha = 0.70f)
-                                    )
-                                ),
-                                shape = CircleShape
-                            ),
+                            .experimentalGlassBackdrop(style = glassStyle, shape = CircleShape, cornerRadius = 999.dp)
+                            .background(Color.White.copy(alpha = if (glassStyle == GlassStyle.LIQUID || glassStyle == GlassStyle.CLEAR) 0.10f else 0.16f), CircleShape)
+                            .clearGlassIconScrim(glassStyle, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         PlayPauseMorphIcon(
@@ -3356,14 +3391,16 @@ private fun FullPlayerOverlay(
                     Box(
                         modifier = Modifier
                             .size(44.dp)
-                            .liquidClickable(interactionSource = nextInteraction, shape = CircleShape, type = LiquidType.ICON, onClick = onNext),
+                            .liquidClickable(interactionSource = nextInteraction, shape = CircleShape, type = LiquidType.ICON, onClick = onNext)
+                            .experimentalGlassBackdrop(style = glassStyle, shape = CircleShape, cornerRadius = 999.dp)
+                            .clearGlassIconScrim(glassStyle, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.FastForward,
                             contentDescription = "Next",
                             tint = Color.White,
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(28.dp)
                         )
                     }
 
@@ -3387,6 +3424,7 @@ private fun FullPlayerOverlay(
             }
 
             Spacer(Modifier.height(6.dp))
+        }
         }
     }
 }
