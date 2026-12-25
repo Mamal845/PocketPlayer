@@ -1,0 +1,805 @@
+package com.example.pocketplayer
+
+import android.content.Context
+import android.os.Build
+import androidx.annotation.RequiresApi
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlin.math.ceil
+
+internal enum class GlassStyle(
+    val label: String,
+    val description: String
+) {
+    FROSTED("Frosted", "20dp soft blur · dark OLED frosted tint"),
+    CLEAR("Clear", "0dp center · SDF liquid-glass rim lens"),
+    BLUR("Blur", "32dp pure blur · vivid 1.18× contrast")
+}
+
+private const val GLASS_PREFS_NAME = "pocketplayer_glass_prefs"
+private const val KEY_MINI_PLAYER_GLASS_STYLE = "mini_player_glass_style"
+
+internal fun loadGlassStyle(context: Context): GlassStyle {
+    val saved = context
+        .getSharedPreferences(GLASS_PREFS_NAME, Context.MODE_PRIVATE)
+        .getString(KEY_MINI_PLAYER_GLASS_STYLE, null)
+    return GlassStyle.entries.firstOrNull { it.name == saved } ?: GlassStyle.FROSTED
+}
+
+internal fun saveGlassStyle(context: Context, style: GlassStyle) {
+    context
+        .getSharedPreferences(GLASS_PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putString(KEY_MINI_PLAYER_GLASS_STYLE, style.name)
+        .apply()
+}
+
+internal class GlassBackdropState(
+    val backdropLayer: GraphicsLayer
+) {
+    // Plain mutable holders updated in onGloballyPositioned (never read in composition phase).
+    var sourceRootOffset: Offset = Offset.Zero
+    var sourceSize: IntSize = IntSize.Zero
+
+    // Read strictly inside drawWithContent to trigger draw-only realignment without recomposition.
+    val layoutVersion = mutableIntStateOf(0)
+}
+
+private class TargetOffsetHolder {
+    var rootOffset: Offset = Offset.Zero
+}
+
+private class GlassEffectCache {
+    var style: GlassStyle? = null
+    var widthPx: Int = -1
+    var heightPx: Int = -1
+    var cornerRadiusPx: Float = -1f
+    var densityValue: Float = -1f
+    var composeEffect: androidx.compose.ui.graphics.RenderEffect? = null
+    var runtimeShader: Any? = null // Holds android.graphics.RuntimeShader on API 33+ only.
+    var colorMatrix: android.graphics.ColorMatrix? = null
+    var colorFilter: android.graphics.ColorMatrixColorFilter? = null
+    var bleedPx: Int = 0
+}
+
+private class GlassStrokeCache(
+    val frostedWidthPx: Float,
+    val frostedStroke: Stroke,
+    val clearOuterWidthPx: Float,
+    val clearOuterStroke: Stroke,
+    val clearInnerWidthPx: Float,
+    val clearInnerStroke: Stroke,
+    val blurWidthPx: Float,
+    val blurStroke: Stroke,
+    val frostedBlurPx: Float,
+    val clearRefractionMarginPx: Float,
+    val pureBlurPx: Float
+)
+
+internal val LocalGlassStyle = compositionLocalOf { GlassStyle.FROSTED }
+internal val LocalGlassBackdropState = staticCompositionLocalOf<GlassBackdropState?> { null }
+
+// Hoisted AMOLED glass overlays & rims to avoid per-frame allocations.
+private val FrostedWhiteOverlay = Color.White.copy(alpha = 0.08f)
+private val FrostedBlackOverlay = Color.Black.copy(alpha = 0.25f)
+private val FrostedFallbackFill = Color(0xD8101015)
+private val FrostedShadowAmbient = Color.Black.copy(alpha = 0.55f)
+private val FrostedShadowSpot = Color.Black.copy(alpha = 0.65f)
+
+private val ClearScrimOverlay = Color.Black.copy(alpha = 0.12f)
+private val ClearFallbackScrim = Color.Black.copy(alpha = 0.20f)
+private val ClearInnerBevelColor = Color.Black.copy(alpha = 0.28f)
+
+private val BlurScrimOverlay = Color.Black.copy(alpha = 0.18f)
+private val BlurFallbackFill = Color(0xCC0E0E14)
+
+private val FrostedRimBrush = Brush.verticalGradient(
+    colors = listOf(
+        Color.White.copy(alpha = 0.28f),
+        Color.White.copy(alpha = 0.08f)
+    )
+)
+
+private val ClearOuterSpecularRimBrush = Brush.linearGradient(
+    colors = listOf(
+        Color.White.copy(alpha = 0.60f),
+        Color.White.copy(alpha = 0.14f),
+        Color.White.copy(alpha = 0.42f)
+    ),
+    start = Offset.Zero,
+    end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
+)
+
+private val BlurFadingRimBrush = Brush.verticalGradient(
+    colorStops = arrayOf(
+        0.0f to Color.White.copy(alpha = 0.28f),
+        0.35f to Color.Transparent,
+        0.65f to Color.Transparent,
+        1.0f to Color.White.copy(alpha = 0.20f)
+    )
+)
+
+private val GlassPickerAccent = Color(0xFF7DD3FC)
+private val GlassPickerSurface = Color(0xF0111117)
+private val GlassPickerBorder = Color.White.copy(alpha = 0.22f)
+private val GlassSettingsButtonFill = Color(0xD9121218)
+private val GlassSettingsButtonRim = Color.White.copy(alpha = 0.24f)
+private val GlassClearIconScrim = Color.Black.copy(alpha = 0.12f)
+
+private const val MAX_BLUR_BLEED_PX = 120
+private const val BLUR_SATURATION_FACTOR = 1.18f
+
+private const val LIQUID_GLASS_AGSL = """
+uniform shader content;
+uniform float2 size;
+uniform float cornerRadius;
+uniform float refractionMargin;
+
+float sdRoundedBox(float2 p, float2 b, float r) {
+    float2 q = abs(p) - b + float2(r);
+    return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - r;
+}
+
+half4 main(float2 fragCoord) {
+    float2 safeSize = max(size, float2(1.0));
+    float2 maxCoord = max(safeSize - float2(1.0), float2(0.0));
+    float2 halfSize = safeSize * 0.5;
+    float minHalf = max(min(halfSize.x, halfSize.y), 0.0);
+    float r = clamp(cornerRadius, 0.0, minHalf);
+    float margin = max(refractionMargin, 0.001);
+
+    float2 p = fragCoord - halfSize;
+    float dist = sdRoundedBox(p, halfSize, r);
+
+    // Keep the center crystal clear (0dp blur, no distortion).
+    float inwardDist = -dist;
+    if (inwardDist >= margin) {
+        return content.eval(clamp(fragCoord, float2(0.0), maxCoord));
+    }
+
+    float eps = 1.0;
+    float gx = sdRoundedBox(p + float2(eps, 0.0), halfSize, r) -
+               sdRoundedBox(p - float2(eps, 0.0), halfSize, r);
+    float gy = sdRoundedBox(p + float2(0.0, eps), halfSize, r) -
+               sdRoundedBox(p - float2(0.0, eps), halfSize, r);
+    float2 grad = float2(gx, gy);
+    float gLen = length(grad);
+    float2 normal = gLen > 0.0001 ? (grad / gLen) : float2(0.0);
+
+    float edgeDepth = clamp(inwardDist, 0.0, margin);
+    float t = clamp(1.0 - (edgeDepth / margin), 0.0, 1.0);
+    float lens = smoothstep(0.0, 1.0, t);
+    float curve = lens * lens;
+
+    float2 refractOffset = -normal * (curve * margin * 0.42);
+    float2 samplePos = clamp(fragCoord + refractOffset, float2(0.0), maxCoord);
+
+    // Subtle edge-only dispersion to enhance the liquid glass meniscus.
+    float2 dispOffset = normal * (curve * margin * 0.045);
+    float2 rPos = clamp(samplePos - dispOffset, float2(0.0), maxCoord);
+    float2 bPos = clamp(samplePos + dispOffset, float2(0.0), maxCoord);
+
+    half4 baseSample = content.eval(samplePos);
+    half rChan = content.eval(rPos).r;
+    half bChan = content.eval(bPos).b;
+
+    float sheenMask = smoothstep(0.60, 1.0, t);
+    float lightDot = clamp(dot(normal, float2(-0.55, -0.835)) * 0.5 + 0.5, 0.0, 1.0);
+    float spec = sheenMask * (0.04 + 0.09 * lightDot);
+
+    float3 rgb = float3(float(rChan), float(baseSample.g), float(bChan)) + float3(spec);
+    rgb = clamp(rgb, float3(0.0), float3(1.0));
+    return half4(half(rgb.r), half(rgb.g), half(rgb.b), baseSample.a);
+}
+"""
+
+@RequiresApi(Build.VERSION_CODES.S)
+private object GlassEffectApi31 {
+    fun createFrostedEffect(radiusPx: Float): androidx.compose.ui.graphics.RenderEffect {
+        val safeRadius = radiusPx.coerceAtLeast(1f)
+        return android.graphics.RenderEffect
+            .createBlurEffect(safeRadius, safeRadius, android.graphics.Shader.TileMode.CLAMP)
+            .asComposeRenderEffect()
+    }
+
+    fun createPureBlurEffect(
+        radiusPx: Float,
+        cache: GlassEffectCache
+    ): androidx.compose.ui.graphics.RenderEffect {
+        val safeRadius = radiusPx.coerceAtLeast(1f)
+        val matrix = cache.colorMatrix ?: android.graphics.ColorMatrix().apply {
+            setSaturation(BLUR_SATURATION_FACTOR)
+        }.also { cache.colorMatrix = it }
+        val filter = cache.colorFilter ?: android.graphics.ColorMatrixColorFilter(matrix)
+            .also { cache.colorFilter = it }
+        val blurEffect = android.graphics.RenderEffect.createBlurEffect(
+            safeRadius,
+            safeRadius,
+            android.graphics.Shader.TileMode.CLAMP
+        )
+        val colorEffect = android.graphics.RenderEffect.createColorFilterEffect(filter)
+        return android.graphics.RenderEffect
+            .createChainEffect(colorEffect, blurEffect)
+            .asComposeRenderEffect()
+    }
+}
+
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private object GlassEffectApi33 {
+    fun createClearEffect(
+        cache: GlassEffectCache,
+        widthPx: Int,
+        heightPx: Int,
+        cornerRadiusPx: Float,
+        refractionMarginPx: Float
+    ): androidx.compose.ui.graphics.RenderEffect {
+        val shader = (cache.runtimeShader as? android.graphics.RuntimeShader)
+            ?: android.graphics.RuntimeShader(LIQUID_GLASS_AGSL).also { cache.runtimeShader = it }
+        val safeW = widthPx.coerceAtLeast(1).toFloat()
+        val safeH = heightPx.coerceAtLeast(1).toFloat()
+        val safeRadius = cornerRadiusPx.coerceIn(0f, minOf(safeW, safeH) * 0.5f)
+        val safeMargin = refractionMarginPx.coerceAtLeast(1f)
+        shader.setFloatUniform("size", safeW, safeH)
+        shader.setFloatUniform("cornerRadius", safeRadius)
+        shader.setFloatUniform("refractionMargin", safeMargin)
+        return android.graphics.RenderEffect
+            .createRuntimeShaderEffect(shader, "content")
+            .asComposeRenderEffect()
+    }
+}
+
+@Composable
+internal fun rememberGlassBackdropState(): GlassBackdropState {
+    val backdropLayer = rememberGraphicsLayer()
+    return remember(backdropLayer) { GlassBackdropState(backdropLayer) }
+}
+
+internal fun Modifier.glassBackdropSource(state: GlassBackdropState): Modifier = this
+    .onGloballyPositioned { coords ->
+        val rootOffset = coords.positionInRoot()
+        val newSize = coords.size
+        if (rootOffset != state.sourceRootOffset || newSize != state.sourceSize) {
+            state.sourceRootOffset = rootOffset
+            state.sourceSize = newSize
+            state.layoutVersion.intValue++
+        }
+    }
+    .drawWithContent {
+        val w = size.width.toInt()
+        val h = size.height.toInt()
+        if (w > 0 && h > 0) {
+            state.backdropLayer.record(size = IntSize(w, h)) {
+                drawRect(Color.Black)
+                this@drawWithContent.drawContent()
+            }
+            drawLayer(state.backdropLayer)
+        } else {
+            drawContent()
+        }
+    }
+
+internal fun Modifier.glassOuterShadow(style: GlassStyle, shape: Shape): Modifier =
+    if (style == GlassStyle.FROSTED) {
+        this.shadow(
+            elevation = 10.dp,
+            shape = shape,
+            clip = false,
+            ambientColor = FrostedShadowAmbient,
+            spotColor = FrostedShadowSpot
+        )
+    } else {
+        this
+    }
+
+@Composable
+internal fun rememberClearTextShadow(style: GlassStyle): Shadow? {
+    if (style != GlassStyle.CLEAR) return null
+    val density = LocalDensity.current
+    return remember(density) {
+        with(density) {
+            Shadow(
+                color = Color.Black.copy(alpha = 0.45f),
+                offset = Offset(0f, 1.dp.toPx()),
+                blurRadius = 2.dp.toPx()
+            )
+        }
+    }
+}
+
+internal fun Modifier.clearGlassIconScrim(style: GlassStyle, shape: Shape): Modifier =
+    if (style == GlassStyle.CLEAR) {
+        this.background(GlassClearIconScrim, shape)
+    } else {
+        this
+    }
+
+internal fun Modifier.experimentalGlassBackdrop(
+    style: GlassStyle,
+    shape: Shape,
+    cornerRadius: Dp
+): Modifier = composed {
+    val backdropState = LocalGlassBackdropState.current
+    val density = LocalDensity.current
+    val localBackdropLayer = rememberGraphicsLayer()
+    val effectCache = remember { GlassEffectCache() }
+    val targetHolder = remember { TargetOffsetHolder() }
+    val targetLayoutVersion = remember { mutableIntStateOf(0) }
+
+    val strokes = remember(density) {
+        with(density) {
+            val frostedW = 1.dp.toPx()
+            val clearOuterW = 1.dp.toPx()
+            val clearInnerW = 0.9.dp.toPx()
+            val blurW = 0.7.dp.toPx()
+            GlassStrokeCache(
+                frostedWidthPx = frostedW,
+                frostedStroke = Stroke(width = frostedW),
+                clearOuterWidthPx = clearOuterW,
+                clearOuterStroke = Stroke(width = clearOuterW),
+                clearInnerWidthPx = clearInnerW,
+                clearInnerStroke = Stroke(width = clearInnerW),
+                blurWidthPx = blurW,
+                blurStroke = Stroke(width = blurW),
+                frostedBlurPx = 20.dp.toPx(),
+                clearRefractionMarginPx = 12.dp.toPx(),
+                pureBlurPx = 32.dp.toPx()
+            )
+        }
+    }
+    val requestedCornerPx = remember(density, cornerRadius) {
+        with(density) { cornerRadius.toPx() }
+    }
+
+    // Apply rounded-rect/capsule clip AFTER RenderEffect is computed inside localBackdropLayer.
+    this
+        .clip(shape)
+        .onGloballyPositioned { coords ->
+            val rootOffset = coords.positionInRoot()
+            if (rootOffset != targetHolder.rootOffset) {
+                targetHolder.rootOffset = rootOffset
+                targetLayoutVersion.intValue++
+            }
+        }
+        .drawWithContent {
+            // Read versions only in draw phase so coordinate alignment never triggers recomposition.
+            val sourceVersion = backdropState?.layoutVersion?.intValue ?: 0
+            val localVersion = targetLayoutVersion.intValue
+            @Suppress("UNUSED_EXPRESSION")
+            sourceVersion + localVersion
+
+            val w = size.width.toInt()
+            val h = size.height.toInt()
+            if (w <= 0 || h <= 0) {
+                drawContent()
+                return@drawWithContent
+            }
+
+            val safeCornerPx = minOf(requestedCornerPx, size.width * 0.5f, size.height * 0.5f)
+                .coerceAtLeast(0f)
+
+            val needsCacheUpdate = effectCache.style != style ||
+                effectCache.widthPx != w ||
+                effectCache.heightPx != h ||
+                effectCache.cornerRadiusPx != safeCornerPx ||
+                effectCache.densityValue != density.density
+
+            if (needsCacheUpdate) {
+                effectCache.style = style
+                effectCache.widthPx = w
+                effectCache.heightPx = h
+                effectCache.cornerRadiusPx = safeCornerPx
+                effectCache.densityValue = density.density
+                when (style) {
+                    GlassStyle.FROSTED -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            effectCache.composeEffect = GlassEffectApi31.createFrostedEffect(strokes.frostedBlurPx)
+                            effectCache.bleedPx = ceil(strokes.frostedBlurPx).toInt().coerceIn(0, MAX_BLUR_BLEED_PX)
+                        } else {
+                            effectCache.composeEffect = null
+                            effectCache.bleedPx = 0
+                        }
+                    }
+
+                    GlassStyle.CLEAR -> {
+                        effectCache.bleedPx = 0
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            effectCache.composeEffect = GlassEffectApi33.createClearEffect(
+                                cache = effectCache,
+                                widthPx = w,
+                                heightPx = h,
+                                cornerRadiusPx = safeCornerPx,
+                                refractionMarginPx = strokes.clearRefractionMarginPx
+                            )
+                        } else {
+                            effectCache.composeEffect = null
+                        }
+                    }
+
+                    GlassStyle.BLUR -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            effectCache.composeEffect = GlassEffectApi31.createPureBlurEffect(
+                                radiusPx = strokes.pureBlurPx,
+                                cache = effectCache
+                            )
+                            effectCache.bleedPx = ceil(strokes.pureBlurPx).toInt().coerceIn(0, MAX_BLUR_BLEED_PX)
+                        } else {
+                            effectCache.composeEffect = null
+                            effectCache.bleedPx = 0
+                        }
+                    }
+                }
+            }
+
+            val srcLayer = backdropState?.backdropLayer
+            val srcSize = srcLayer?.size ?: IntSize.Zero
+            if (backdropState != null &&
+                srcLayer != null &&
+                srcSize.width > 0 &&
+                srcSize.height > 0 &&
+                (style == GlassStyle.CLEAR || effectCache.composeEffect != null)
+            ) {
+                val bleedPx = effectCache.bleedPx
+                val layerW = w + bleedPx * 2
+                val layerH = h + bleedPx * 2
+                if (layerW > 0 && layerH > 0) {
+                    val offsetX = targetHolder.rootOffset.x - backdropState.sourceRootOffset.x
+                    val offsetY = targetHolder.rootOffset.y - backdropState.sourceRootOffset.y
+                    if (localBackdropLayer.renderEffect !== effectCache.composeEffect) {
+                        localBackdropLayer.renderEffect = effectCache.composeEffect
+                    }
+                    localBackdropLayer.clip = false
+                    localBackdropLayer.record(size = IntSize(layerW, layerH)) {
+                        drawRect(Color.Black)
+                        translate(
+                            left = -(offsetX - bleedPx.toFloat()),
+                            top = -(offsetY - bleedPx.toFloat())
+                        ) {
+                            drawLayer(srcLayer)
+                        }
+                    }
+                    translate(left = -bleedPx.toFloat(), top = -bleedPx.toFloat()) {
+                        drawLayer(localBackdropLayer)
+                    }
+                }
+            } else {
+                when (style) {
+                    GlassStyle.FROSTED -> drawRect(FrostedFallbackFill)
+                    GlassStyle.CLEAR -> drawRect(ClearFallbackScrim)
+                    GlassStyle.BLUR -> drawRect(BlurFallbackFill)
+                }
+            }
+
+            // Glass tints / scrims for AMOLED contrast.
+            when (style) {
+                GlassStyle.FROSTED -> {
+                    drawRect(FrostedWhiteOverlay)
+                    drawRect(FrostedBlackOverlay)
+                }
+
+                GlassStyle.CLEAR -> {
+                    drawRect(
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            ClearScrimOverlay
+                        } else {
+                            ClearFallbackScrim
+                        }
+                    )
+                }
+
+                GlassStyle.BLUR -> {
+                    drawRect(BlurScrimOverlay)
+                }
+            }
+
+            // Glass borders & specular rims.
+            when (style) {
+                GlassStyle.FROSTED -> {
+                    val bw = strokes.frostedWidthPx
+                    val half = bw * 0.5f
+                    drawRoundRect(
+                        brush = FrostedRimBrush,
+                        topLeft = Offset(half, half),
+                        size = Size((size.width - bw).coerceAtLeast(0f), (size.height - bw).coerceAtLeast(0f)),
+                        cornerRadius = CornerRadius((safeCornerPx - half).coerceAtLeast(0f)),
+                        style = strokes.frostedStroke
+                    )
+                }
+
+                GlassStyle.CLEAR -> {
+                    val outerW = strokes.clearOuterWidthPx
+                    val outerHalf = outerW * 0.5f
+                    drawRoundRect(
+                        brush = ClearOuterSpecularRimBrush,
+                        topLeft = Offset(outerHalf, outerHalf),
+                        size = Size((size.width - outerW).coerceAtLeast(0f), (size.height - outerW).coerceAtLeast(0f)),
+                        cornerRadius = CornerRadius((safeCornerPx - outerHalf).coerceAtLeast(0f)),
+                        style = strokes.clearOuterStroke
+                    )
+                    val innerW = strokes.clearInnerWidthPx
+                    val innerInset = outerW + innerW * 0.5f
+                    drawRoundRect(
+                        color = ClearInnerBevelColor,
+                        topLeft = Offset(innerInset, innerInset),
+                        size = Size(
+                            (size.width - innerInset * 2f).coerceAtLeast(0f),
+                            (size.height - innerInset * 2f).coerceAtLeast(0f)
+                        ),
+                        cornerRadius = CornerRadius((safeCornerPx - innerInset).coerceAtLeast(0f)),
+                        style = strokes.clearInnerStroke
+                    )
+                }
+
+                GlassStyle.BLUR -> {
+                    val bw = strokes.blurWidthPx
+                    val half = bw * 0.5f
+                    drawRoundRect(
+                        brush = BlurFadingRimBrush,
+                        topLeft = Offset(half, half),
+                        size = Size((size.width - bw).coerceAtLeast(0f), (size.height - bw).coerceAtLeast(0f)),
+                        cornerRadius = CornerRadius((safeCornerPx - half).coerceAtLeast(0f)),
+                        style = strokes.blurStroke
+                    )
+                }
+            }
+
+            drawContent()
+        }
+}
+
+@Composable
+internal fun GlassStyleSettingsButton(
+    visible: Boolean,
+    bottomOffset: Dp,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val animatedBottom by animateDpAsState(
+        targetValue = bottomOffset,
+        animationSpec = tween(180),
+        label = "glassSettingsOffset"
+    )
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier
+            .navigationBarsPadding()
+            .padding(end = 16.dp, bottom = animatedBottom),
+        enter = fadeIn(tween(160)) + scaleIn(tween(160), initialScale = 0.85f),
+        exit = fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.85f)
+    ) {
+        val interaction = remember { MutableInteractionSource() }
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(GlassSettingsButtonFill)
+                .border(0.75.dp, GlassSettingsButtonRim, CircleShape)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    onClick = onClick
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Settings,
+                contentDescription = "Glass style settings",
+                tint = Color.White.copy(alpha = 0.86f),
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@Composable
+internal fun GlassStylePickerOverlay(
+    visible: Boolean,
+    selectedStyle: GlassStyle,
+    bottomOffset: Dp,
+    onSelect: (GlassStyle) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(150)),
+        exit = fadeOut(tween(120))
+    ) {
+        val outsideInteraction = remember { MutableInteractionSource() }
+        val cardInteraction = remember { MutableInteractionSource() }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.16f))
+                .clickable(
+                    interactionSource = outsideInteraction,
+                    indication = null,
+                    onClick = onDismiss
+                )
+        ) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = bottomOffset)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(GlassPickerSurface)
+                    .border(0.8.dp, GlassPickerBorder, RoundedCornerShape(22.dp))
+                    .clickable(
+                        interactionSource = cardInteraction,
+                        indication = null,
+                        onClick = {}
+                    )
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Mini-Player Glass",
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.08f))
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "API ${Build.VERSION.SDK_INT}",
+                                color = Color.White.copy(alpha = 0.65f),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .clickable(onClick = onDismiss),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close",
+                            tint = Color.White.copy(alpha = 0.85f),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.06f))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    GlassStyle.entries.forEach { option ->
+                        val selected = option == selectedStyle
+                        val chipBg by animateColorAsState(
+                            targetValue = if (selected) GlassPickerAccent.copy(alpha = 0.22f) else Color.Transparent,
+                            animationSpec = tween(160),
+                            label = "glassChipBg_${option.name}"
+                        )
+                        val chipBorder by animateColorAsState(
+                            targetValue = if (selected) GlassPickerAccent.copy(alpha = 0.55f) else Color.Transparent,
+                            animationSpec = tween(160),
+                            label = "glassChipBorder_${option.name}"
+                        )
+                        val labelColor by animateColorAsState(
+                            targetValue = if (selected) GlassPickerAccent else Color.White.copy(alpha = 0.72f),
+                            animationSpec = tween(160),
+                            label = "glassChipText_${option.name}"
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(CircleShape)
+                                .background(chipBg)
+                                .border(0.75.dp, chipBorder, CircleShape)
+                                .clickable { onSelect(option) }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = option.label,
+                                color = labelColor,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                val fallbackNote = when {
+                    selectedStyle == GlassStyle.CLEAR && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ->
+                        " · fallback (AGSL needs API 33+)"
+                    (selectedStyle == GlassStyle.FROSTED || selectedStyle == GlassStyle.BLUR) &&
+                        Build.VERSION.SDK_INT < Build.VERSION_CODES.S ->
+                        " · fallback (blur needs API 31+)"
+                    else -> ""
+                }
+                Text(
+                    text = selectedStyle.description + fallbackNote,
+                    color = Color.White.copy(alpha = 0.62f),
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}

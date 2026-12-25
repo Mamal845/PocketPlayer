@@ -128,6 +128,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -492,6 +493,9 @@ private fun PocketApp(player: Player?) {
     var tab by remember { mutableIntStateOf(0) }
     var fullPlayerOpen by remember { mutableStateOf(false) }
     var queueSheetOpen by remember { mutableStateOf(false) }
+    var glassSheetOpen by remember { mutableStateOf(false) }
+    var glassStyle by remember { mutableStateOf(loadGlassStyle(context)) }
+    val glassBackdropState = rememberGlassBackdropState()
     var query by remember { mutableStateOf("") }
     var isPlaying by remember { mutableStateOf(player?.isPlaying == true) }
     var shuffleEnabled by remember { mutableStateOf(player?.shuffleModeEnabled == true) }
@@ -986,8 +990,10 @@ private fun PocketApp(player: Player?) {
     val navInsetBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val listBottomPadding = navInsetBottom + if (currentTrack != null) 192.dp else 112.dp
 
-    BackHandler(enabled = queueSheetOpen || fullPlayerOpen) {
-        if (queueSheetOpen) {
+    BackHandler(enabled = glassSheetOpen || queueSheetOpen || fullPlayerOpen) {
+        if (glassSheetOpen) {
+            glassSheetOpen = false
+        } else if (queueSheetOpen) {
             queueSheetOpen = false
         } else if (fullPlayerOpen) {
             fullPlayerOpen = false
@@ -1005,6 +1011,10 @@ private fun PocketApp(player: Player?) {
             onPrimary = Color.Black
         )
     ) {
+        CompositionLocalProvider(
+            LocalGlassStyle provides glassStyle,
+            LocalGlassBackdropState provides glassBackdropState
+        ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1013,6 +1023,7 @@ private fun PocketApp(player: Player?) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .glassBackdropSource(glassBackdropState)
                     .statusBarsPadding()
                     .padding(horizontal = 18.dp)
             ) {
@@ -1183,6 +1194,30 @@ private fun PocketApp(player: Player?) {
                 }
             }
 
+            val hasMiniPlayer = currentTrack != null && !fullPlayerOpen
+            val glassControlsBottomOffset = when {
+                hasMiniPlayer && !isScrollingDown -> 164.dp
+                hasMiniPlayer -> 90.dp
+                else -> 84.dp
+            }
+            GlassStyleSettingsButton(
+                visible = !fullPlayerOpen && !queueSheetOpen && !glassSheetOpen,
+                bottomOffset = glassControlsBottomOffset,
+                modifier = Modifier.align(Alignment.BottomEnd),
+                onClick = { glassSheetOpen = true }
+            )
+
+            GlassStylePickerOverlay(
+                visible = glassSheetOpen && !fullPlayerOpen && !queueSheetOpen,
+                selectedStyle = glassStyle,
+                bottomOffset = glassControlsBottomOffset + 4.dp,
+                onSelect = { nextStyle ->
+                    glassStyle = nextStyle
+                    saveGlassStyle(context, nextStyle)
+                },
+                onDismiss = { glassSheetOpen = false }
+            )
+
             FullPlayerPresentation(
                 visible = fullPlayerOpen && currentTrack != null,
                 onDismiss = { fullPlayerOpen = false }
@@ -1253,6 +1288,7 @@ private fun PocketApp(player: Player?) {
                     }
                 }
             }
+        }
         }
     }
 }
@@ -2369,28 +2405,25 @@ private fun MiniPlayerCard(
 ) {
     val miniInteraction = remember { MutableInteractionSource() }
     val cardShape = RoundedCornerShape(22.dp)
+    val glassStyle = LocalGlassStyle.current
+    val clearTextShadow = rememberClearTextShadow(glassStyle)
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
+            .glassOuterShadow(style = glassStyle, shape = cardShape)
             .liquidClickable(interactionSource = miniInteraction, shape = cardShape, type = LiquidType.CARD, onClick = onOpen)
-            .clip(cardShape)
-            .background(Color(0xD8101015))
-            .background(Color.White.copy(alpha = 0.06f))
-            .border(
-                width = 0.8.dp,
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.34f),
-                        Color.White.copy(alpha = 0.10f),
-                        Color.White.copy(alpha = 0.24f)
-                    ),
-                    start = Offset.Zero,
-                    end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
-                ),
-                shape = cardShape
-            )
     ) {
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .experimentalGlassBackdrop(
+                    style = glassStyle,
+                    shape = cardShape,
+                    cornerRadius = 22.dp
+                )
+        )
+        Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2410,7 +2443,11 @@ private fun MiniPlayerCard(
                 Text(
                     text = track.title,
                     color = Color.White,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = if (clearTextShadow != null) {
+                        MaterialTheme.typography.bodyMedium.copy(shadow = clearTextShadow)
+                    } else {
+                        MaterialTheme.typography.bodyMedium
+                    },
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -2418,7 +2455,11 @@ private fun MiniPlayerCard(
                 Text(
                     text = "${track.artist} · ${track.format}",
                     color = Color.White.copy(alpha = 0.72f),
-                    style = MaterialTheme.typography.labelSmall,
+                    style = if (clearTextShadow != null) {
+                        MaterialTheme.typography.labelSmall.copy(shadow = clearTextShadow)
+                    } else {
+                        MaterialTheme.typography.labelSmall
+                    },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -2429,7 +2470,8 @@ private fun MiniPlayerCard(
                     modifier = Modifier
                         .size(34.dp)
                         .liquidClickable(interactionSource = queueInteraction, shape = PillShape, type = LiquidType.ICON, onClick = onOpenQueue)
-                        .liquidGlass(shape = PillShape),
+                        .liquidGlass(shape = PillShape)
+                        .clearGlassIconScrim(glassStyle, PillShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -2447,6 +2489,7 @@ private fun MiniPlayerCard(
                         .liquidClickable(interactionSource = playInteraction, shape = PillShape, type = LiquidType.ICON, onClick = onTogglePlay)
                         .clip(PillShape)
                         .background(Color.White.copy(alpha = 0.16f))
+                        .clearGlassIconScrim(glassStyle, PillShape)
                         .border(1.1.dp, Color.White.copy(alpha = 0.70f), PillShape),
                     contentAlignment = Alignment.Center
                 ) {
@@ -2462,7 +2505,8 @@ private fun MiniPlayerCard(
                     modifier = Modifier
                         .size(34.dp)
                         .liquidClickable(interactionSource = nextInteraction, shape = PillShape, type = LiquidType.ICON, onClick = onNext)
-                        .liquidGlass(shape = PillShape),
+                        .liquidGlass(shape = PillShape)
+                        .clearGlassIconScrim(glassStyle, PillShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -2491,6 +2535,7 @@ private fun MiniPlayerCard(
                     .clip(CircleShape)
                     .background(Brush.horizontalGradient(listOf(SeekMint, SeekLimeMid, SeekLimeEnd)))
             )
+        }
         }
     }
 }
