@@ -73,7 +73,8 @@ internal enum class GlassStyle(
 ) {
     FROSTED("Frosted", "20dp soft blur · dark OLED frosted tint"),
     CLEAR("Clear", "0dp center · SDF liquid-glass rim lens"),
-    BLUR("Blur", "32dp pure blur · vivid 1.18× contrast")
+    BLUR("Blur", "32dp pure blur · vivid 1.18× contrast"),
+    LIQUID("Liquid", "12dp soft blur · vivid 1.28× · edge lens")
 }
 
 private const val GLASS_PREFS_NAME = "pocketplayer_glass_prefs"
@@ -117,8 +118,11 @@ private class GlassEffectCache {
     var densityValue: Float = -1f
     var composeEffect: androidx.compose.ui.graphics.RenderEffect? = null
     var runtimeShader: Any? = null // Holds android.graphics.RuntimeShader on API 33+ only.
+    var liquidRuntimeShader: Any? = null // Holds android.graphics.RuntimeShader for LIQUID on API 33+ only.
     var colorMatrix: android.graphics.ColorMatrix? = null
     var colorFilter: android.graphics.ColorMatrixColorFilter? = null
+    var liquidColorMatrix: android.graphics.ColorMatrix? = null
+    var liquidColorFilter: android.graphics.ColorMatrixColorFilter? = null
     var bleedPx: Int = 0
 }
 
@@ -131,9 +135,13 @@ private class GlassStrokeCache(
     val clearInnerStroke: Stroke,
     val blurWidthPx: Float,
     val blurStroke: Stroke,
+    val liquidWidthPx: Float,
+    val liquidStroke: Stroke,
     val frostedBlurPx: Float,
     val clearRefractionMarginPx: Float,
-    val pureBlurPx: Float
+    val pureBlurPx: Float,
+    val liquidBlurPx: Float,
+    val liquidRefractionMarginPx: Float
 )
 
 internal val LocalGlassStyle = compositionLocalOf { GlassStyle.FROSTED }
@@ -152,6 +160,9 @@ private val ClearInnerBevelColor = Color.Black.copy(alpha = 0.28f)
 
 private val BlurScrimOverlay = Color.Black.copy(alpha = 0.18f)
 private val BlurFallbackFill = Color(0xCC0E0E14)
+
+private val LiquidScrimOverlay = Color.Black.copy(alpha = 0.08f)
+private val LiquidFallbackScrim = Color.Black.copy(alpha = 0.24f)
 
 private val FrostedRimBrush = Brush.verticalGradient(
     colors = listOf(
@@ -179,6 +190,15 @@ private val BlurFadingRimBrush = Brush.verticalGradient(
     )
 )
 
+private val LiquidRimBrush = Brush.verticalGradient(
+    colorStops = arrayOf(
+        0.0f to Color.White.copy(alpha = 0.62f),
+        0.45f to Color.White.copy(alpha = 0.18f),
+        0.55f to Color.White.copy(alpha = 0.18f),
+        1.0f to Color.White.copy(alpha = 0.48f)
+    )
+)
+
 private val GlassPickerAccent = Color(0xFF7DD3FC)
 private val GlassPickerSurface = Color(0xF0111117)
 private val GlassPickerBorder = Color.White.copy(alpha = 0.22f)
@@ -188,6 +208,7 @@ private val GlassClearIconScrim = Color.Black.copy(alpha = 0.12f)
 
 private const val MAX_BLUR_BLEED_PX = 120
 private const val BLUR_SATURATION_FACTOR = 1.18f
+private const val LIQUID_BLUR_SATURATION_FACTOR = 1.28f
 
 private const val LIQUID_GLASS_AGSL = """
 uniform shader content;
@@ -253,6 +274,74 @@ half4 main(float2 fragCoord) {
 }
 """
 
+private const val LIQUID_HYBRID_GLASS_AGSL = """
+uniform shader content;
+uniform float2 size;
+uniform float2 contentOffset;
+uniform float cornerRadius;
+uniform float refractionMargin;
+
+float sdRoundedBox(float2 p, float2 b, float r) {
+    float2 q = abs(p) - b + float2(r);
+    return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - r;
+}
+
+half4 main(float2 fragCoord) {
+    float2 safeSize = max(size, float2(1.0));
+    float2 safeOffset = max(contentOffset, float2(0.0));
+    float2 fullSize = safeSize + safeOffset * 2.0;
+    float2 maxBufferCoord = max(fullSize - float2(1.0), float2(0.0));
+
+    float2 halfSize = safeSize * 0.5;
+    float minHalf = max(min(halfSize.x, halfSize.y), 0.0);
+    float r = clamp(cornerRadius, 0.0, minHalf);
+    float margin = clamp(refractionMargin, 0.001, max(minHalf, 0.001));
+
+    float2 localCoord = fragCoord - safeOffset;
+    float2 p = localCoord - halfSize;
+    float dist = sdRoundedBox(p, halfSize, r);
+
+    float inwardDist = -dist;
+    if (inwardDist >= margin) {
+        return content.eval(clamp(fragCoord, float2(0.0), maxBufferCoord));
+    }
+
+    float eps = 1.0;
+    float gx = sdRoundedBox(p + float2(eps, 0.0), halfSize, r) -
+               sdRoundedBox(p - float2(eps, 0.0), halfSize, r);
+    float gy = sdRoundedBox(p + float2(0.0, eps), halfSize, r) -
+               sdRoundedBox(p - float2(0.0, eps), halfSize, r);
+    float2 grad = float2(gx, gy);
+    float gLen = length(grad);
+    float2 normal = gLen > 0.0001 ? (grad / gLen) : float2(0.0);
+
+    float edgeDepth = clamp(inwardDist, 0.0, margin);
+    float t = clamp(1.0 - (edgeDepth / margin), 0.0, 1.0);
+    float lens = smoothstep(0.0, 1.0, t);
+    float curve = lens * lens;
+
+    float2 refractOffset = -normal * (curve * margin * 0.58);
+    float2 samplePos = clamp(fragCoord + refractOffset, float2(0.0), maxBufferCoord);
+
+    float2 dispOffset = normal * (curve * margin * 0.06);
+    float2 rPos = clamp(samplePos - dispOffset, float2(0.0), maxBufferCoord);
+    float2 bPos = clamp(samplePos + dispOffset, float2(0.0), maxBufferCoord);
+
+    half4 baseSample = content.eval(samplePos);
+    half rChan = content.eval(rPos).r;
+    half bChan = content.eval(bPos).b;
+
+    float sheenMask = smoothstep(0.58, 1.0, t);
+    float verticalAlign = abs(normal.y);
+    float topBias = clamp(-normal.y * 0.5 + 0.5, 0.0, 1.0);
+    float spec = sheenMask * verticalAlign * (0.04 + 0.08 * topBias);
+
+    float3 rgb = float3(float(rChan), float(baseSample.g), float(bChan)) + float3(spec);
+    rgb = clamp(rgb, float3(0.0), float3(1.0));
+    return half4(half(rgb.r), half(rgb.g), half(rgb.b), baseSample.a);
+}
+"""
+
 @RequiresApi(Build.VERSION_CODES.S)
 private object GlassEffectApi31 {
     fun createFrostedEffect(radiusPx: Float): androidx.compose.ui.graphics.RenderEffect {
@@ -282,6 +371,31 @@ private object GlassEffectApi31 {
             .createChainEffect(colorEffect, blurEffect)
             .asComposeRenderEffect()
     }
+
+    fun createLiquidBlurColorEffect(
+        radiusPx: Float,
+        cache: GlassEffectCache
+    ): android.graphics.RenderEffect {
+        val safeRadius = radiusPx.coerceAtLeast(1f)
+        val matrix = cache.liquidColorMatrix ?: android.graphics.ColorMatrix().apply {
+            setSaturation(LIQUID_BLUR_SATURATION_FACTOR)
+        }.also { cache.liquidColorMatrix = it }
+        val filter = cache.liquidColorFilter ?: android.graphics.ColorMatrixColorFilter(matrix)
+            .also { cache.liquidColorFilter = it }
+        val blurEffect = android.graphics.RenderEffect.createBlurEffect(
+            safeRadius,
+            safeRadius,
+            android.graphics.Shader.TileMode.CLAMP
+        )
+        val colorEffect = android.graphics.RenderEffect.createColorFilterEffect(filter)
+        return android.graphics.RenderEffect.createChainEffect(colorEffect, blurEffect)
+    }
+
+    fun createLiquidFallbackEffect(
+        radiusPx: Float,
+        cache: GlassEffectCache
+    ): androidx.compose.ui.graphics.RenderEffect =
+        createLiquidBlurColorEffect(radiusPx, cache).asComposeRenderEffect()
 }
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
@@ -304,6 +418,35 @@ private object GlassEffectApi33 {
         shader.setFloatUniform("refractionMargin", safeMargin)
         return android.graphics.RenderEffect
             .createRuntimeShaderEffect(shader, "content")
+            .asComposeRenderEffect()
+    }
+
+    fun createLiquidEffect(
+        cache: GlassEffectCache,
+        widthPx: Int,
+        heightPx: Int,
+        bleedPx: Int,
+        cornerRadiusPx: Float,
+        refractionMarginPx: Float,
+        blurRadiusPx: Float
+    ): androidx.compose.ui.graphics.RenderEffect {
+        val shader = (cache.liquidRuntimeShader as? android.graphics.RuntimeShader)
+            ?: android.graphics.RuntimeShader(LIQUID_HYBRID_GLASS_AGSL).also { cache.liquidRuntimeShader = it }
+        val safeW = widthPx.coerceAtLeast(1).toFloat()
+        val safeH = heightPx.coerceAtLeast(1).toFloat()
+        val safeBleed = bleedPx.coerceAtLeast(0).toFloat()
+        val minHalf = minOf(safeW, safeH) * 0.5f
+        val safeRadius = cornerRadiusPx.coerceIn(0f, minHalf)
+        val safeMargin = refractionMarginPx.coerceIn(1f, minHalf.coerceAtLeast(1f))
+        // Snapshot all shader uniforms BEFORE createRuntimeShaderEffect.
+        shader.setFloatUniform("size", safeW, safeH)
+        shader.setFloatUniform("contentOffset", safeBleed, safeBleed)
+        shader.setFloatUniform("cornerRadius", safeRadius)
+        shader.setFloatUniform("refractionMargin", safeMargin)
+        val blurAndColor = GlassEffectApi31.createLiquidBlurColorEffect(blurRadiusPx, cache)
+        val shaderEffect = android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "content")
+        return android.graphics.RenderEffect
+            .createChainEffect(shaderEffect, blurAndColor)
             .asComposeRenderEffect()
     }
 }
@@ -353,7 +496,7 @@ internal fun Modifier.glassOuterShadow(style: GlassStyle, shape: Shape): Modifie
 
 @Composable
 internal fun rememberClearTextShadow(style: GlassStyle): Shadow? {
-    if (style != GlassStyle.CLEAR) return null
+    if (style != GlassStyle.CLEAR && style != GlassStyle.LIQUID) return null
     val density = LocalDensity.current
     return remember(density) {
         with(density) {
@@ -367,7 +510,7 @@ internal fun rememberClearTextShadow(style: GlassStyle): Shadow? {
 }
 
 internal fun Modifier.clearGlassIconScrim(style: GlassStyle, shape: Shape): Modifier =
-    if (style == GlassStyle.CLEAR) {
+    if (style == GlassStyle.CLEAR || style == GlassStyle.LIQUID) {
         this.background(GlassClearIconScrim, shape)
     } else {
         this
@@ -391,6 +534,7 @@ internal fun Modifier.experimentalGlassBackdrop(
             val clearOuterW = 1.dp.toPx()
             val clearInnerW = 0.9.dp.toPx()
             val blurW = 0.7.dp.toPx()
+            val liquidW = 0.95.dp.toPx()
             GlassStrokeCache(
                 frostedWidthPx = frostedW,
                 frostedStroke = Stroke(width = frostedW),
@@ -400,9 +544,13 @@ internal fun Modifier.experimentalGlassBackdrop(
                 clearInnerStroke = Stroke(width = clearInnerW),
                 blurWidthPx = blurW,
                 blurStroke = Stroke(width = blurW),
+                liquidWidthPx = liquidW,
+                liquidStroke = Stroke(width = liquidW),
                 frostedBlurPx = 20.dp.toPx(),
                 clearRefractionMarginPx = 12.dp.toPx(),
-                pureBlurPx = 32.dp.toPx()
+                pureBlurPx = 32.dp.toPx(),
+                liquidBlurPx = 12.dp.toPx(),
+                liquidRefractionMarginPx = 16.dp.toPx()
             )
         }
     }
@@ -487,6 +635,31 @@ internal fun Modifier.experimentalGlassBackdrop(
                             effectCache.bleedPx = 0
                         }
                     }
+
+                    GlassStyle.LIQUID -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            val bleed = ceil(strokes.liquidBlurPx).toInt().coerceIn(0, MAX_BLUR_BLEED_PX)
+                            effectCache.bleedPx = bleed
+                            effectCache.composeEffect = GlassEffectApi33.createLiquidEffect(
+                                cache = effectCache,
+                                widthPx = w,
+                                heightPx = h,
+                                bleedPx = bleed,
+                                cornerRadiusPx = safeCornerPx,
+                                refractionMarginPx = strokes.liquidRefractionMarginPx,
+                                blurRadiusPx = strokes.liquidBlurPx
+                            )
+                        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            effectCache.bleedPx = ceil(strokes.liquidBlurPx).toInt().coerceIn(0, MAX_BLUR_BLEED_PX)
+                            effectCache.composeEffect = GlassEffectApi31.createLiquidFallbackEffect(
+                                radiusPx = strokes.liquidBlurPx,
+                                cache = effectCache
+                            )
+                        } else {
+                            effectCache.composeEffect = null
+                            effectCache.bleedPx = 0
+                        }
+                    }
                 }
             }
 
@@ -526,6 +699,7 @@ internal fun Modifier.experimentalGlassBackdrop(
                     GlassStyle.FROSTED -> drawRect(FrostedFallbackFill)
                     GlassStyle.CLEAR -> drawRect(ClearFallbackScrim)
                     GlassStyle.BLUR -> drawRect(BlurFallbackFill)
+                    GlassStyle.LIQUID -> drawRect(LiquidFallbackScrim)
                 }
             }
 
@@ -548,6 +722,16 @@ internal fun Modifier.experimentalGlassBackdrop(
 
                 GlassStyle.BLUR -> {
                     drawRect(BlurScrimOverlay)
+                }
+
+                GlassStyle.LIQUID -> {
+                    drawRect(
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            LiquidScrimOverlay
+                        } else {
+                            LiquidFallbackScrim
+                        }
+                    )
                 }
             }
 
@@ -598,6 +782,18 @@ internal fun Modifier.experimentalGlassBackdrop(
                         size = Size((size.width - bw).coerceAtLeast(0f), (size.height - bw).coerceAtLeast(0f)),
                         cornerRadius = CornerRadius((safeCornerPx - half).coerceAtLeast(0f)),
                         style = strokes.blurStroke
+                    )
+                }
+
+                GlassStyle.LIQUID -> {
+                    val bw = strokes.liquidWidthPx
+                    val half = bw * 0.5f
+                    drawRoundRect(
+                        brush = LiquidRimBrush,
+                        topLeft = Offset(half, half),
+                        size = Size((size.width - bw).coerceAtLeast(0f), (size.height - bw).coerceAtLeast(0f)),
+                        cornerRadius = CornerRadius((safeCornerPx - half).coerceAtLeast(0f)),
+                        style = strokes.liquidStroke
                     )
                 }
             }
@@ -750,7 +946,7 @@ internal fun GlassStylePickerOverlay(
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.06f))
                         .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     GlassStyle.entries.forEach { option ->
                         val selected = option == selectedStyle
@@ -776,15 +972,16 @@ internal fun GlassStylePickerOverlay(
                                 .background(chipBg)
                                 .border(0.75.dp, chipBorder, CircleShape)
                                 .clickable { onSelect(option) }
-                                .padding(vertical = 8.dp),
+                                .padding(horizontal = 4.dp, vertical = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = option.label,
                                 color = labelColor,
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelMedium,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                maxLines = 1
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -792,6 +989,10 @@ internal fun GlassStylePickerOverlay(
 
                 val fallbackNote = when {
                     selectedStyle == GlassStyle.CLEAR && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ->
+                        " · fallback (AGSL needs API 33+)"
+                    selectedStyle == GlassStyle.LIQUID && Build.VERSION.SDK_INT < Build.VERSION_CODES.S ->
+                        " · fallback (blur/AGSL need API 31+/33+)"
+                    selectedStyle == GlassStyle.LIQUID && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ->
                         " · fallback (AGSL needs API 33+)"
                     (selectedStyle == GlassStyle.FROSTED || selectedStyle == GlassStyle.BLUR) &&
                         Build.VERSION.SDK_INT < Build.VERSION_CODES.S ->

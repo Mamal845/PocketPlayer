@@ -2634,7 +2634,11 @@ private fun MiniPlayerCard(
                     cornerRadius = 22.dp
                 )
         )
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(cardShape)
+        ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
