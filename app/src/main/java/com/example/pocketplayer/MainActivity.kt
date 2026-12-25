@@ -129,6 +129,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -140,6 +141,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -191,6 +193,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
+@Immutable
 private data class AudioTrack(
     val id: Long,
     val title: String,
@@ -235,36 +238,77 @@ private val NonMusicKeywords = listOf(
 )
 private val TimestampNameRegex = Regex("""^\d{8}_\d{6}$""")
 
+private val LiquidDefaultFillBrush = Brush.linearGradient(
+    colors = listOf(Color.White.copy(alpha = 0.09f), Color.White.copy(alpha = 0.03f)),
+    start = Offset.Zero,
+    end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
+)
+
+private val LiquidRimBrush = Brush.linearGradient(
+    colors = listOf(
+        Color.White.copy(alpha = 0.58f),
+        Color.White.copy(alpha = 0.14f),
+        Color.White.copy(alpha = 0.45f)
+    ),
+    start = Offset.Zero,
+    end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
+)
+
+private val GlassBaseFillColor = Color(0xE60C0C10)
+
+private val GlassFrostedFillBrush = Brush.linearGradient(
+    listOf(
+        Color.White.copy(alpha = 0.08f),
+        Color.White.copy(alpha = 0.015f)
+    )
+)
+
+private val GlassDefaultFillBrush = Brush.verticalGradient(
+    listOf(
+        Color.White.copy(alpha = 0.10f),
+        Color.White.copy(alpha = 0.025f),
+        Color.White.copy(alpha = 0.04f)
+    )
+)
+
+private val GlassDefaultRimBrush = Brush.linearGradient(
+    listOf(
+        Color.White.copy(alpha = 0.30f),
+        Color.White.copy(alpha = 0.09f),
+        Color.White.copy(alpha = 0.025f)
+    )
+)
+
+private val GlassOverlayBrush = Brush.verticalGradient(
+    colors = listOf(Color.White.copy(alpha = 0.09f), Color.Transparent, Color.White.copy(alpha = 0.015f))
+)
+
+private val KeepGoingScrimBrush = Brush.verticalGradient(
+    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)),
+    startY = 60f
+)
+
 private fun Modifier.liquidGlass(
     shape: Shape = LiquidCardShape,
     tintColor: Color? = null,
     borderWidth: Dp = 1.dp
 ): Modifier {
-    val startFill = tintColor?.let {
-        lerp(Color.White, it, 0.16f).copy(alpha = 0.10f)
-    } ?: Color.White.copy(alpha = 0.09f)
-    val endFill = tintColor?.let {
-        lerp(Color.White, it, 0.08f).copy(alpha = 0.035f)
-    } ?: Color.White.copy(alpha = 0.03f)
-
-    val fillBrush = Brush.linearGradient(
-        colors = listOf(startFill, endFill),
-        start = Offset.Zero,
-        end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
-    )
-    val rimBrush = Brush.linearGradient(
-        colors = listOf(
-            Color.White.copy(alpha = 0.58f),
-            Color.White.copy(alpha = 0.14f),
-            Color.White.copy(alpha = 0.45f)
-        ),
-        start = Offset.Zero,
-        end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
-    )
+    val fillBrush = if (tintColor == null) {
+        LiquidDefaultFillBrush
+    } else {
+        Brush.linearGradient(
+            colors = listOf(
+                lerp(Color.White, tintColor, 0.16f).copy(alpha = 0.10f),
+                lerp(Color.White, tintColor, 0.08f).copy(alpha = 0.035f)
+            ),
+            start = Offset.Zero,
+            end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
+        )
+    }
 
     return clip(shape)
         .background(fillBrush)
-        .border(width = borderWidth, brush = rimBrush, shape = shape)
+        .border(width = borderWidth, brush = LiquidRimBrush, shape = shape)
 }
 
 private fun Modifier.glassSurface(
@@ -273,15 +317,8 @@ private fun Modifier.glassSurface(
     active: Boolean = false,
     tintColor: Color = AccentSky
 ): Modifier {
-    val fillModifier = background(Color(0xE60C0C10)).then(if (frosted) {
-        background(FrostedFill).background(
-            Brush.linearGradient(
-                listOf(
-                    Color.White.copy(alpha = 0.08f),
-                    Color.White.copy(alpha = 0.015f)
-                )
-            )
-        )
+    val fillModifier = background(GlassBaseFillColor).then(if (frosted) {
+        background(FrostedFill).background(GlassFrostedFillBrush)
     } else if (active) {
         background(
             Brush.linearGradient(
@@ -292,15 +329,7 @@ private fun Modifier.glassSurface(
             )
         )
     } else {
-        background(
-            Brush.verticalGradient(
-                listOf(
-                    Color.White.copy(alpha = 0.10f),
-                    Color.White.copy(alpha = 0.025f),
-                    Color.White.copy(alpha = 0.04f)
-                )
-            )
-        )
+        background(GlassDefaultFillBrush)
     })
 
     val rimBrush = if (active) {
@@ -312,13 +341,7 @@ private fun Modifier.glassSurface(
             )
         )
     } else {
-        Brush.linearGradient(
-            listOf(
-                Color.White.copy(alpha = 0.30f),
-                Color.White.copy(alpha = 0.09f),
-                Color.White.copy(alpha = 0.025f)
-            )
-        )
+        GlassDefaultRimBrush
     }
 
     return clip(shape)
@@ -326,9 +349,7 @@ private fun Modifier.glassSurface(
         .drawWithContent {
             drawContent()
             drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color.White.copy(alpha = 0.09f), Color.Transparent, Color.White.copy(alpha = 0.015f))
-                ),
+                brush = GlassOverlayBrush,
                 size = size
             )
         }
@@ -939,25 +960,27 @@ private fun PocketApp(player: Player?) {
     }
 
     var isScrollingDown by remember { mutableStateOf(false) }
-    var previousScrollIndex by remember { mutableIntStateOf(0) }
-    var previousScrollOffset by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(activeScrollState.firstVisibleItemIndex, activeScrollState.firstVisibleItemScrollOffset) {
-        val currentIndex = activeScrollState.firstVisibleItemIndex
-        val currentOffset = activeScrollState.firstVisibleItemScrollOffset
-        if (currentIndex > previousScrollIndex) {
-            isScrollingDown = true
-        } else if (currentIndex < previousScrollIndex) {
-            isScrollingDown = false
-        } else {
-            if (currentOffset > previousScrollOffset + 15) {
+    LaunchedEffect(activeScrollState) {
+        var previousScrollIndex = activeScrollState.firstVisibleItemIndex
+        var previousScrollOffset = activeScrollState.firstVisibleItemScrollOffset
+        snapshotFlow {
+            activeScrollState.firstVisibleItemIndex to activeScrollState.firstVisibleItemScrollOffset
+        }.collect { (currentIndex, currentOffset) ->
+            if (currentIndex > previousScrollIndex) {
                 isScrollingDown = true
-            } else if (currentOffset < previousScrollOffset - 15) {
+            } else if (currentIndex < previousScrollIndex) {
                 isScrollingDown = false
+            } else {
+                if (currentOffset > previousScrollOffset + 15) {
+                    isScrollingDown = true
+                } else if (currentOffset < previousScrollOffset - 15) {
+                    isScrollingDown = false
+                }
             }
+            previousScrollIndex = currentIndex
+            previousScrollOffset = currentOffset
         }
-        previousScrollIndex = currentIndex
-        previousScrollOffset = currentOffset
     }
 
     val navInsetBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -970,6 +993,9 @@ private fun PocketApp(player: Player?) {
             fullPlayerOpen = false
         }
     }
+
+    val onHomePick = remember(picker) { { picker.launch(arrayOf("audio/*")) } }
+    val onHomePlay = remember(tracks) { { track: AudioTrack -> playFromList(tracks, track) } }
 
     MaterialTheme(
         colorScheme = darkColorScheme(
@@ -1016,8 +1042,8 @@ private fun PocketApp(player: Player?) {
                             bottomPadding = listBottomPadding,
                             listState = homeListState,
                             onScan = ::scanNow,
-                            onPick = { picker.launch(arrayOf("audio/*")) },
-                            onPlay = { playFromList(tracks, it) },
+                            onPick = onHomePick,
+                            onPlay = onHomePlay,
                             onToggleLike = ::toggleLike,
                             onPlayNext = ::playNextFromQueue,
                             onAddToQueue = ::addToQueueEnd
@@ -1440,22 +1466,22 @@ private fun HomeTab(
         }
     }
 
-    val quickPicks = tracks.take(6)
-    val quickRows = quickPicks.chunked(2)
-    val keepGoingList = tracks.take(5)
-    val pickedForYou = tracks.shuffled().take(6)
-    val goTos = tracks.drop(1).take(6)
+    val quickPicks = remember(tracks) { tracks.take(6) }
+    val quickRows = remember(quickPicks) { quickPicks.chunked(2) }
+    val keepGoingList = remember(tracks) { tracks.take(5) }
+    val pickedForYou = remember(tracks) { tracks.shuffled().take(6) }
+    val goTos = remember(tracks) { tracks.drop(1).take(6) }
     var selectedMood by remember { mutableStateOf("All") }
-    val moods = listOf("All", "Focus", "Chill", "Workout", "Energy", "Deep Sleep")
+    val moods = remember { listOf("All", "Focus", "Chill", "Workout", "Energy", "Deep Sleep") }
 
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize().background(Color.Black),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
         contentPadding = PaddingValues(bottom = bottomPadding)
     ) {
         // Greeting & Streak
-        item(key = "home_header") {
+        item(key = "home_header", contentType = "home_header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1497,13 +1523,17 @@ private fun HomeTab(
         }
 
         // Mood Chips
-        item(key = "mood_chips") {
+        item(key = "mood_chips", contentType = "mood_chips") {
             LazyRow(
+                modifier = Modifier.padding(top = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(horizontal = 2.dp)
             ) {
-                items(moods.size, key = { "mood_$it" }) { idx ->
-                    val mood = moods[idx]
+                items(
+                    items = moods,
+                    key = { "mood_$it" },
+                    contentType = { "mood_chip" }
+                ) { mood ->
                     val selected = selectedMood == mood
                     val moodInteraction = remember { MutableInteractionSource() }
                     Box(
@@ -1524,42 +1554,46 @@ private fun HomeTab(
         }
 
         // 2x3 Quick Pick Cards (Cover flush left, title right)
-        item(key = "quick_pick_section") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Quick Picks",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    quickRows.forEach { rowTracks ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            rowTracks.forEach { track ->
-                                val isActive = track.id == currentTrackId
-                                QuickPickTileFlush(
-                                    track = track,
-                                    isActive = isActive,
-                                    isPlaying = isActive && isPlaying,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { onPlay(track) }
-                                )
-                            }
-                            if (rowTracks.size == 1) {
-                                Spacer(Modifier.weight(1f))
-                            }
-                        }
-                    }
+        item(key = "quick_pick_header", contentType = "section_header") {
+            Text(
+                text = "Quick Picks",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
+            )
+        }
+        itemsIndexed(
+            items = quickRows,
+            key = { index, rowTracks -> "quick_row_${rowTracks.firstOrNull()?.id ?: index}" },
+            contentType = { _, _ -> "quick_pick_row" }
+        ) { _, rowTracks ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                rowTracks.forEach { track ->
+                    val isActive = track.id == currentTrackId
+                    QuickPickTileFlush(
+                        track = track,
+                        isActive = isActive,
+                        isPlaying = isActive && isPlaying,
+                        modifier = Modifier.weight(1f),
+                        onClick = { onPlay(track) }
+                    )
+                }
+                if (rowTracks.size == 1) {
+                    Spacer(Modifier.weight(1f))
                 }
             }
         }
 
         // Portrait "Keep going" cards with bottom tinted scrim + Play button
-        item(key = "keep_going_section") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item(key = "keep_going_section", contentType = "keep_going_section") {
+            Column(
+                modifier = Modifier.padding(top = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
                     text = "Keep Going",
                     style = MaterialTheme.typography.titleMedium,
@@ -1569,7 +1603,11 @@ private fun HomeTab(
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(keepGoingList, key = { "keep_${it.id}" }) { track ->
+                    items(
+                        items = keepGoingList,
+                        key = { "keep_${it.id}" },
+                        contentType = { "keep_going_card" }
+                    ) { track ->
                         KeepGoingCard(
                             track = track,
                             isActive = track.id == currentTrackId,
@@ -1582,33 +1620,37 @@ private fun HomeTab(
         }
 
         // Ranked "Picked for you" list
-        item(key = "picked_for_you_section") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Picked For You",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    pickedForYou.forEachIndexed { index, track ->
-                        val isActive = track.id == currentTrackId
-                        RankedTrackRow(
-                            rank = index + 1,
-                            track = track,
-                            isActive = isActive,
-                            isPlaying = isActive && isPlaying,
-                            onPlay = { onPlay(track) },
-                            onToggleLike = { onToggleLike(track) }
-                        )
-                    }
-                }
-            }
+        item(key = "picked_for_you_header", contentType = "section_header") {
+            Text(
+                text = "Picked For You",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
+            )
+        }
+        itemsIndexed(
+            items = pickedForYou,
+            key = { _, track -> "picked_${track.id}" },
+            contentType = { _, _ -> "ranked_track_row" }
+        ) { index, track ->
+            val isActive = track.id == currentTrackId
+            RankedTrackRow(
+                rank = index + 1,
+                track = track,
+                isActive = isActive,
+                isPlaying = isActive && isPlaying,
+                onPlay = { onPlay(track) },
+                onToggleLike = { onToggleLike(track) }
+            )
         }
 
         // "Your go-tos" horizontal row
-        item(key = "go_tos_section") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item(key = "go_tos_section", contentType = "go_tos_section") {
+            Column(
+                modifier = Modifier.padding(top = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
                     text = "Your Go-Tos",
                     style = MaterialTheme.typography.titleMedium,
@@ -1618,7 +1660,11 @@ private fun HomeTab(
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(goTos, key = { "goto_${it.id}" }) { track ->
+                    items(
+                        items = goTos,
+                        key = { "goto_${it.id}" },
+                        contentType = { "go_to_tile" }
+                    ) { track ->
                         GoToTile(
                             track = track,
                             isActive = track.id == currentTrackId,
@@ -1706,12 +1752,7 @@ private fun KeepGoingCard(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)),
-                        startY = 60f
-                    )
-                )
+                .background(KeepGoingScrimBrush)
         )
         Column(
             modifier = Modifier
@@ -2161,10 +2202,22 @@ private fun TrackArtwork(
     showEqualizerOverlay: Boolean = false
 ) {
     val context = LocalContext.current
-    val artwork by produceState<ArtworkData?>(initialValue = null, key1 = uri) {
-        value = MetadataLoader.loadArtwork(context, uri)
+    val targetMaxDimPx = if (size <= 140.dp) 256 else 512
+    val cachedArtwork = remember(uri, targetMaxDimPx) {
+        MetadataLoader.getCachedArtwork(uri, targetMaxDimPx)
+    }
+    val artwork by produceState<ArtworkData?>(initialValue = cachedArtwork, key1 = uri, key2 = targetMaxDimPx) {
+        if (value == null) {
+            value = MetadataLoader.loadArtwork(
+                context = context,
+                uri = uri,
+                maxDimPx = targetMaxDimPx,
+                includePalette = false
+            )
+        }
     }
     val bitmap = artwork?.bitmap
+    val imageBitmap = remember(bitmap) { bitmap?.asImageBitmap() }
 
     Box(
         modifier = modifier
@@ -2175,9 +2228,9 @@ private fun TrackArtwork(
             ),
         contentAlignment = Alignment.Center
     ) {
-        if (bitmap != null) {
+        if (imageBitmap != null) {
             Image(
-                bitmap = bitmap.asImageBitmap(),
+                bitmap = imageBitmap,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()

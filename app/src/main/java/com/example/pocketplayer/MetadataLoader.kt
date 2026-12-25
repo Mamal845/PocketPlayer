@@ -104,20 +104,43 @@ object MetadataLoader {
         bytes
     }
 
+    fun getCachedArtwork(uri: Uri, maxDimPx: Int = 512): ArtworkData? {
+        val uriKey = uri.toString()
+        val sizeKey = "$uriKey#$maxDimPx"
+        val cached = bitmapCache.get(sizeKey)
+            ?: (if (maxDimPx <= 256) bitmapCache.get("$uriKey#512") else null)
+        if (cached != null) {
+            val colorInt = dominantColorCache.get(uriKey)
+            val color = if (colorInt != null) Color(colorInt) else Color(0xFF14141C)
+            return ArtworkData(cached, color)
+        }
+        if (noArtworkUris.contains(uriKey)) {
+            return ArtworkData(null, Color(0xFF0B0B10))
+        }
+        return null
+    }
+
     suspend fun loadArtwork(
         context: Context,
         uri: Uri,
-        maxDimPx: Int = 512
+        maxDimPx: Int = 512,
+        includePalette: Boolean = true
     ): ArtworkData = withContext(Dispatchers.IO) {
         val uriKey = uri.toString()
         val sizeKey = "$uriKey#$maxDimPx"
-        bitmapCache.get(sizeKey)?.let { cached ->
+        val cached = bitmapCache.get(sizeKey)
+            ?: (if (maxDimPx <= 256) bitmapCache.get("$uriKey#512") else null)
+        cached?.let { hit ->
             val colorInt = dominantColorCache.get(uriKey)
             val color = if (colorInt != null) Color(colorInt) else Color(0xFF14141C)
-            val palette = paletteCache.get(uriKey) ?: extractArtworkPalette(cached, colorInt ?: 0xFF14141C.toInt()).also {
-                paletteCache.put(uriKey, it)
+            val palette = if (includePalette) {
+                paletteCache.get(uriKey) ?: extractArtworkPalette(hit, colorInt ?: 0xFF14141C.toInt()).also {
+                    paletteCache.put(uriKey, it)
+                }
+            } else {
+                emptyList()
             }
-            return@withContext ArtworkData(cached, color, palette)
+            return@withContext ArtworkData(hit, color, palette)
         }
         if (noArtworkUris.contains(uriKey)) {
             return@withContext ArtworkData(null, Color(0xFF0B0B10), listOf(Color(0xFF0B0B10), Color(0xFF14141C), Color(0xFF0B0B10)))
@@ -129,8 +152,12 @@ object MetadataLoader {
                 dominantColorCache.put(uriKey, it)
             }
             bitmapCache.put(sizeKey, decoded)
-            val palette = paletteCache.get(uriKey) ?: extractArtworkPalette(decoded, dominant).also {
-                paletteCache.put(uriKey, it)
+            val palette = if (includePalette) {
+                paletteCache.get(uriKey) ?: extractArtworkPalette(decoded, dominant).also {
+                    paletteCache.put(uriKey, it)
+                }
+            } else {
+                emptyList()
             }
             ArtworkData(decoded, Color(dominant), palette)
         } else {
