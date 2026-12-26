@@ -3,7 +3,6 @@ package com.example.pocketplayer
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -360,10 +359,14 @@ internal fun AddToPlaylistDialog(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .liquidClickable(
+                        shape = PlaylistCardShape,
+                        type = LiquidType.PILL,
+                        onClick = onCreateNew
+                    )
                     .clip(PlaylistCardShape)
                     .background(PlaylistAccent.copy(alpha = 0.14f))
                     .border(0.8.dp, PlaylistAccent.copy(alpha = 0.35f), PlaylistCardShape)
-                    .clickable(onClick = onCreateNew)
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -402,6 +405,11 @@ internal fun AddToPlaylistDialog(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .liquidClickable(
+                                    shape = PlaylistCardShape,
+                                    type = LiquidType.CARD,
+                                    onClick = { onSelectPlaylist(playlist) }
+                                )
                                 .clip(PlaylistCardShape)
                                 .background(PlaylistSurfaceElevated)
                                 .border(
@@ -409,7 +417,6 @@ internal fun AddToPlaylistDialog(
                                     if (alreadyAdded) PlaylistAccent.copy(alpha = 0.35f) else PlaylistBorder,
                                     PlaylistCardShape
                                 )
-                                .clickable { onSelectPlaylist(playlist) }
                                 .padding(horizontal = 14.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -481,10 +488,14 @@ internal fun PlaylistsSectionContent(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .liquidClickable(
+                    shape = PlaylistCardShape,
+                    type = LiquidType.PILL,
+                    onClick = onCreateClick
+                )
                 .clip(PlaylistCardShape)
                 .background(PlaylistAccent.copy(alpha = 0.14f))
                 .border(0.8.dp, PlaylistAccent.copy(alpha = 0.35f), PlaylistCardShape)
-                .clickable(onClick = onCreateClick)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -541,10 +552,14 @@ internal fun PlaylistsSectionContent(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .liquidClickable(
+                                shape = PlaylistCardShape,
+                                type = LiquidType.CARD,
+                                onClick = { onOpenPlaylist(playlist) }
+                            )
                             .clip(PlaylistCardShape)
                             .background(PlaylistSurface)
                             .border(0.8.dp, PlaylistBorder, PlaylistCardShape)
-                            .clickable { onOpenPlaylist(playlist) }
                             .padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -647,10 +662,14 @@ internal fun PlaylistDetailView(
             Box(
                 modifier = Modifier
                     .size(38.dp)
+                    .liquidClickable(
+                        shape = CircleShape,
+                        type = LiquidType.ICON,
+                        onClick = onBack
+                    )
                     .clip(CircleShape)
                     .background(PlaylistSurface)
-                    .border(0.8.dp, PlaylistBorder, CircleShape)
-                    .clickable(onClick = onBack),
+                    .border(0.8.dp, PlaylistBorder, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -698,9 +717,13 @@ internal fun PlaylistDetailView(
             Spacer(Modifier.height(12.dp))
             Row(
                 modifier = Modifier
+                    .liquidClickable(
+                        shape = RoundedCornerShape(999.dp),
+                        type = LiquidType.PILL,
+                        onClick = { onPlayAll(resolvedTracks) }
+                    )
                     .clip(RoundedCornerShape(999.dp))
                     .background(PlaylistAccent)
-                    .clickable { onPlayAll(resolvedTracks) }
                     .padding(horizontal = 18.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -758,6 +781,11 @@ internal fun PlaylistDetailView(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .liquidClickable(
+                                shape = PlaylistCardShape,
+                                type = LiquidType.ROW,
+                                onClick = { onPlayTrack(resolvedTracks, track) }
+                            )
                             .clip(PlaylistCardShape)
                             .background(
                                 if (isActive) PlaylistAccent.copy(alpha = 0.14f) else PlaylistSurface
@@ -767,7 +795,6 @@ internal fun PlaylistDetailView(
                                 if (isActive) PlaylistAccent.copy(alpha = 0.42f) else PlaylistBorder,
                                 PlaylistCardShape
                             )
-                            .clickable { onPlayTrack(resolvedTracks, track) }
                             .padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
