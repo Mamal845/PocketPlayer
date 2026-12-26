@@ -834,14 +834,15 @@ internal fun GlassStyleSettingsButton(
         Box(
             modifier = Modifier
                 .size(34.dp)
+                .liquidClickable(
+                    interactionSource = interaction,
+                    shape = CircleShape,
+                    type = LiquidType.ICON,
+                    onClick = onClick
+                )
                 .clip(CircleShape)
                 .background(GlassSettingsButtonFill)
-                .border(0.75.dp, GlassSettingsButtonRim, CircleShape)
-                .clickable(
-                    interactionSource = interaction,
-                    indication = null,
-                    onClick = onClick
-                ),
+                .border(0.75.dp, GlassSettingsButtonRim, CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Icon(
@@ -929,9 +930,13 @@ internal fun GlassStylePickerOverlay(
                     Box(
                         modifier = Modifier
                             .size(28.dp)
+                            .liquidClickable(
+                                shape = CircleShape,
+                                type = LiquidType.ICON,
+                                onClick = onDismiss
+                            )
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.08f))
-                            .clickable(onClick = onDismiss),
+                            .background(Color.White.copy(alpha = 0.08f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -971,10 +976,14 @@ internal fun GlassStylePickerOverlay(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
+                                .liquidClickable(
+                                    shape = CircleShape,
+                                    type = LiquidType.PILL,
+                                    onClick = { onSelect(option) }
+                                )
                                 .clip(CircleShape)
                                 .background(chipBg)
                                 .border(0.75.dp, chipBorder, CircleShape)
-                                .clickable { onSelect(option) }
                                 .padding(horizontal = 4.dp, vertical = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {

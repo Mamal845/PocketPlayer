@@ -25,6 +25,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -53,6 +54,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
@@ -154,8 +156,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -177,6 +181,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -383,62 +388,161 @@ private fun LiquidGlassSurface(
     }
 }
 
-private enum class LiquidType {
-    ICON, CARD, ROW
+internal enum class LiquidType {
+    ICON, CARD, ROW, PILL
 }
 
-private fun Modifier.liquidClickable(
-    interactionSource: MutableInteractionSource,
+private class LiquidOutlineCache {
+    var size: Size = Size.Unspecified
+    var layoutDirection: LayoutDirection? = null
+    var shape: Shape? = null
+    var densityValue: Float = -1f
+    var outline: Outline? = null
+}
+
+private val LiquidIconPressSpec = spring<Float>(
+    dampingRatio = 0.72f,
+    stiffness = Spring.StiffnessMediumHigh
+)
+private val LiquidIconReleaseSpec = spring<Float>(
+    dampingRatio = Spring.DampingRatioMediumBouncy,
+    stiffness = Spring.StiffnessMediumLow
+)
+private val LiquidCardPressSpec = spring<Float>(
+    dampingRatio = 0.75f,
+    stiffness = Spring.StiffnessMediumHigh
+)
+private val LiquidCardReleaseSpec = spring<Float>(
+    dampingRatio = 0.72f,
+    stiffness = Spring.StiffnessMediumLow
+)
+private val LiquidPillPressSpec = spring<Float>(
+    dampingRatio = 0.72f,
+    stiffness = Spring.StiffnessMediumHigh
+)
+private val LiquidPillReleaseSpec = spring<Float>(
+    dampingRatio = 0.68f,
+    stiffness = Spring.StiffnessMediumLow
+)
+
+internal fun Modifier.liquidClickable(
+    interactionSource: MutableInteractionSource? = null,
     shape: Shape = CircleShape,
     type: LiquidType = LiquidType.ICON,
     enabled: Boolean = true,
+    enableHaptic: Boolean = false,
     onClick: () -> Unit
 ): Modifier = composed {
-    val isPressed by interactionSource.collectIsPressedAsState()
+    val resolvedInteraction = interactionSource ?: remember { MutableInteractionSource() }
     val haptics = LocalHapticFeedback.current
-
-    val targetScale = when (type) {
-        LiquidType.ICON -> 0.85f
-        LiquidType.CARD -> 0.93f
-        LiquidType.ROW -> 0.96f
+    val density = LocalDensity.current
+    val pressProgress = remember { Animatable(0f) }
+    val outlineCache = remember { LiquidOutlineCache() }
+    val rimStroke = remember(density) { Stroke(width = with(density) { 1.dp.toPx() }) }
+    val dipPx = remember(density, type) {
+        val dipDp = when (type) {
+            LiquidType.ICON -> 1f
+            LiquidType.CARD -> 0.75f
+            LiquidType.PILL -> 0.75f
+            LiquidType.ROW -> 0.5f
+        }
+        dipDp * density.density
     }
 
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed) targetScale else 1f,
-        animationSpec = spring(dampingRatio = 0.50f, stiffness = 340f),
-        label = "liquidScale"
-    )
+    val targetScale = when (type) {
+        LiquidType.ICON -> 0.905f
+        LiquidType.CARD -> 0.97f
+        LiquidType.PILL -> 0.95f
+        LiquidType.ROW -> 0.975f
+    }
+    val fillAlpha = when (type) {
+        LiquidType.ICON -> 0.14f
+        LiquidType.CARD -> 0.06f
+        LiquidType.PILL -> 0.09f
+        LiquidType.ROW -> 0.06f
+    }
+    val rimAlpha = when (type) {
+        LiquidType.ICON -> 0.34f
+        LiquidType.CARD -> 0.22f
+        LiquidType.PILL -> 0.26f
+        LiquidType.ROW -> 0.18f
+    }
+    val pressSpec = when (type) {
+        LiquidType.ICON -> LiquidIconPressSpec
+        LiquidType.CARD, LiquidType.ROW -> LiquidCardPressSpec
+        LiquidType.PILL -> LiquidPillPressSpec
+    }
+    val releaseSpec = when (type) {
+        LiquidType.ICON -> LiquidIconReleaseSpec
+        LiquidType.CARD, LiquidType.ROW -> LiquidCardReleaseSpec
+        LiquidType.PILL -> LiquidPillReleaseSpec
+    }
 
-    val glowAlpha by animateFloatAsState(
-        targetValue = if (isPressed) {
-            if (type == LiquidType.ICON) 0.14f else 0.08f
-        } else 0f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 340f),
-        label = "liquidGlowAlpha"
-    )
+    val currentEnableHaptic by rememberUpdatedState(enableHaptic)
 
-    LaunchedEffect(isPressed) {
-        if (isPressed) {
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    LaunchedEffect(resolvedInteraction) {
+        resolvedInteraction.interactions.collect { interaction ->
+            when (interaction) {
+                is PressInteraction.Press -> {
+                    if (currentEnableHaptic) {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    launch {
+                        pressProgress.animateTo(1f, pressSpec)
+                    }
+                }
+                is PressInteraction.Release,
+                is PressInteraction.Cancel -> {
+                    launch {
+                        pressProgress.animateTo(0f, releaseSpec)
+                    }
+                }
+            }
         }
     }
 
     this
         .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
-            translationY = if (isPressed) 1.5.dp.toPx() else 0f
+            val p = pressProgress.value
+            val s = 1f - (1f - targetScale) * p
+            scaleX = s
+            scaleY = s
+            translationY = dipPx * p
         }
-        .clip(shape)
-        .drawBehind {
-            if (glowAlpha > 0.001f) {
-                drawRect(
-                    color = Color.White.copy(alpha = glowAlpha)
+        .drawWithContent {
+            drawContent()
+            val p = pressProgress.value.coerceIn(0f, 1.25f)
+            if (p > 0.002f) {
+                val cachedOutline = if (
+                    outlineCache.outline != null &&
+                    outlineCache.size == size &&
+                    outlineCache.layoutDirection == layoutDirection &&
+                    outlineCache.shape == shape &&
+                    outlineCache.densityValue == this.density
+                ) {
+                    outlineCache.outline!!
+                } else {
+                    shape.createOutline(size, layoutDirection, this).also { created ->
+                        outlineCache.size = size
+                        outlineCache.layoutDirection = layoutDirection
+                        outlineCache.shape = shape
+                        outlineCache.densityValue = this.density
+                        outlineCache.outline = created
+                    }
+                }
+                drawOutline(
+                    outline = cachedOutline,
+                    color = Color.White.copy(alpha = (fillAlpha * p).coerceIn(0f, 1f))
+                )
+                drawOutline(
+                    outline = cachedOutline,
+                    color = Color.White.copy(alpha = (rimAlpha * p).coerceIn(0f, 1f)),
+                    style = rimStroke
                 )
             }
         }
         .clickable(
-            interactionSource = interactionSource,
+            interactionSource = resolvedInteraction,
             indication = null,
             enabled = enabled,
             onClick = onClick
@@ -1177,7 +1281,7 @@ private fun PocketApp(player: Player?) {
                         Box(
                             modifier = Modifier
                                 .size(56.dp)
-                                .liquidClickable(interactionSource = activeTabInteraction, shape = CircleShape, type = LiquidType.ICON, onClick = {
+                                .liquidClickable(interactionSource = activeTabInteraction, shape = CircleShape, type = LiquidType.ICON, enableHaptic = true, onClick = {
                                     tab = (tab + 1) % 3
                                 })
                                 .glassSurface(shape = CircleShape, active = true),
@@ -1573,7 +1677,7 @@ private fun GlassPillButton(
     val interactionSource = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
-            .liquidClickable(interactionSource = interactionSource, shape = PillShape, type = LiquidType.CARD, onClick = onClick)
+            .liquidClickable(interactionSource = interactionSource, shape = PillShape, type = LiquidType.PILL, onClick = onClick)
             .glassSurface(shape = PillShape, active = accent)
             .padding(horizontal = 13.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1733,7 +1837,7 @@ private fun HomeTab(
                     val moodInteraction = remember { MutableInteractionSource() }
                     Box(
                         modifier = Modifier
-                            .liquidClickable(interactionSource = moodInteraction, shape = PillShape, type = LiquidType.CARD, onClick = { selectedMood = mood })
+                            .liquidClickable(interactionSource = moodInteraction, shape = PillShape, type = LiquidType.PILL, onClick = { selectedMood = mood })
                             .glassSurface(shape = PillShape, active = selected)
                             .padding(horizontal = 16.dp, vertical = 8.dp)
                     ) {
@@ -2196,7 +2300,7 @@ private fun GlassFilterPill(
     val interactionSource = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
-            .liquidClickable(interactionSource = interactionSource, shape = PillShape, type = LiquidType.CARD, onClick = onClick)
+            .liquidClickable(interactionSource = interactionSource, shape = PillShape, type = LiquidType.PILL, onClick = onClick)
             .glassSurface(shape = PillShape, active = selected)
             .padding(horizontal = 15.dp, vertical = 8.dp)
     ) {
@@ -2709,7 +2813,7 @@ private fun MiniPlayerCard(
                 Box(
                     modifier = Modifier
                         .size(38.dp)
-                        .liquidClickable(interactionSource = playInteraction, shape = CircleShape, type = LiquidType.ICON, onClick = onTogglePlay)
+                        .liquidClickable(interactionSource = playInteraction, shape = CircleShape, type = LiquidType.ICON, enableHaptic = true, onClick = onTogglePlay)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = if (isLensGlass) 0.12f else 0.16f))
                         .clearGlassIconScrim(glassStyle, CircleShape)
@@ -2727,7 +2831,7 @@ private fun MiniPlayerCard(
                 Box(
                     modifier = Modifier
                         .size(34.dp)
-                        .liquidClickable(interactionSource = nextInteraction, shape = CircleShape, type = LiquidType.ICON, onClick = onNext)
+                        .liquidClickable(interactionSource = nextInteraction, shape = CircleShape, type = LiquidType.ICON, enableHaptic = true, onClick = onNext)
                         .then(
                             if (isLensGlass) {
                                 Modifier
@@ -2838,7 +2942,7 @@ private fun LiquidGlassNavBar(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .liquidClickable(interactionSource = navInteraction, shape = PillShape, type = LiquidType.ROW, onClick = { onSelectTab(index) })
+                            .liquidClickable(interactionSource = navInteraction, shape = PillShape, type = LiquidType.PILL, enableHaptic = true, onClick = { onSelectTab(index) })
                             .clip(PillShape),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
@@ -3244,7 +3348,7 @@ private fun FullPlayerOverlay(
                     Box(
                         modifier = Modifier
                             .size(38.dp)
-                            .liquidClickable(interactionSource = heartInteraction, shape = CircleShape, type = LiquidType.ICON, onClick = onToggleLike)
+                            .liquidClickable(interactionSource = heartInteraction, shape = CircleShape, type = LiquidType.ICON, enableHaptic = true, onClick = onToggleLike)
                             .experimentalGlassBackdrop(style = glassStyle, shape = CircleShape, cornerRadius = 999.dp)
                             .clearGlassIconScrim(glassStyle, CircleShape),
                         contentAlignment = Alignment.Center
@@ -3356,7 +3460,7 @@ private fun FullPlayerOverlay(
                     Box(
                         modifier = Modifier
                             .size(44.dp)
-                            .liquidClickable(interactionSource = prevInteraction, shape = CircleShape, type = LiquidType.ICON, onClick = onPrevious)
+                            .liquidClickable(interactionSource = prevInteraction, shape = CircleShape, type = LiquidType.ICON, enableHaptic = true, onClick = onPrevious)
                             .experimentalGlassBackdrop(style = glassStyle, shape = CircleShape, cornerRadius = 999.dp)
                             .clearGlassIconScrim(glassStyle, CircleShape),
                         contentAlignment = Alignment.Center
@@ -3373,7 +3477,7 @@ private fun FullPlayerOverlay(
                     Box(
                         modifier = Modifier
                             .size(66.dp)
-                            .liquidClickable(interactionSource = playInteraction, shape = CircleShape, type = LiquidType.ICON, onClick = onTogglePlay)
+                            .liquidClickable(interactionSource = playInteraction, shape = CircleShape, type = LiquidType.ICON, enableHaptic = true, onClick = onTogglePlay)
                             .graphicsLayer { translationY = 1.5.dp.toPx() }
                             .experimentalGlassBackdrop(style = glassStyle, shape = CircleShape, cornerRadius = 999.dp)
                             .background(Color.White.copy(alpha = if (glassStyle == GlassStyle.LIQUID || glassStyle == GlassStyle.CLEAR) 0.10f else 0.16f), CircleShape)
@@ -3391,7 +3495,7 @@ private fun FullPlayerOverlay(
                     Box(
                         modifier = Modifier
                             .size(44.dp)
-                            .liquidClickable(interactionSource = nextInteraction, shape = CircleShape, type = LiquidType.ICON, onClick = onNext)
+                            .liquidClickable(interactionSource = nextInteraction, shape = CircleShape, type = LiquidType.ICON, enableHaptic = true, onClick = onNext)
                             .experimentalGlassBackdrop(style = glassStyle, shape = CircleShape, cornerRadius = 999.dp)
                             .clearGlassIconScrim(glassStyle, CircleShape),
                         contentAlignment = Alignment.Center
@@ -3866,7 +3970,7 @@ private fun QueueSheetOverlay(
                             val clearInteraction = remember { MutableInteractionSource() }
                             Row(
                                 modifier = Modifier
-                                    .liquidClickable(interactionSource = clearInteraction, shape = PillShape, type = LiquidType.CARD, onClick = onClearUpNext)
+                                    .liquidClickable(interactionSource = clearInteraction, shape = PillShape, type = LiquidType.PILL, onClick = onClearUpNext)
                                     .glassSurface(shape = PillShape)
                                     .padding(horizontal = 11.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
