@@ -20,10 +20,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -171,6 +173,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
@@ -1284,37 +1287,53 @@ private fun PocketApp(player: Player?) {
                     .navigationBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
-                if (isScrollingDown && currentTrack != null && !fullPlayerOpen) {
+                val dockCollapsed = isScrollingDown && currentTrack != null && !fullPlayerOpen
+                val dockTransition = remember { MutableTransitionState(dockCollapsed) }
+                dockTransition.targetState = dockCollapsed
+
+                val dockSpacing by animateDpAsState(
+                    targetValue = if (dockCollapsed) 8.dp else 10.dp,
+                    animationSpec = spring<Dp>(dampingRatio = 1.0f, stiffness = 260f),
+                    label = "dockSpacing"
+                )
+
+                val activeTabInteraction = remember { MutableInteractionSource() }
+                val activeTabName = when (tab) {
+                    0 -> "Home"
+                    1 -> "Search"
+                    else -> "Library"
+                }
+                val activeTabIcon = when (tab) {
+                    0 -> Icons.Rounded.Home
+                    1 -> Icons.Rounded.Search
+                    else -> Icons.Rounded.LibraryMusic
+                }
+
+                AnimatedVisibility(
+                    visibleState = dockTransition,
+                    enter = fadeIn(tween(160)),
+                    exit = fadeOut(tween(140)),
+                    label = "dockCollapsed"
+                ) {
                     // Collapsed dock: MiniPlayer beside single active-tab button in one row
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(dockSpacing),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val activeTabInteraction = remember { MutableInteractionSource() }
-                        val activeTabName = when (tab) {
-                            0 -> "Home"
-                            1 -> "Search"
-                            else -> "Library"
-                        }
-                        val activeTabIcon = when (tab) {
-                            0 -> Icons.Rounded.Home
-                            1 -> Icons.Rounded.Search
-                            else -> Icons.Rounded.LibraryMusic
-                        }
                         Box(
                             modifier = Modifier
                                 .size(56.dp)
                                 .liquidClickable(interactionSource = activeTabInteraction, shape = CircleShape, type = LiquidType.ICON, enableHaptic = true, onClick = {
                                     tab = (tab + 1) % 3
                                 })
-                                .glassSurface(shape = CircleShape, active = true),
+                                .glassSurface(shape = CircleShape, active = false),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = activeTabIcon,
                                 contentDescription = activeTabName,
-                                tint = AccentSky,
+                                tint = Color.White.copy(alpha = 0.9f),
                                 modifier = Modifier.size(24.dp)
                             )
                         }
@@ -1336,11 +1355,18 @@ private fun PocketApp(player: Player?) {
                             }
                         }
                     }
-                } else {
+                }
+
+                AnimatedVisibility(
+                    visibleState = dockTransition,
+                    enter = fadeIn(tween(160)),
+                    exit = fadeOut(tween(140)),
+                    label = "dockExpanded"
+                ) {
                     // Expanded dock: Stacked MiniPlayer and Nav
                     Column(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(dockSpacing)
                     ) {
                         AnimatedVisibility(
                             visible = currentTrack != null && !fullPlayerOpen,
@@ -1558,15 +1584,32 @@ private fun FullPlayerPresentation(
     val density = LocalDensity.current
     val dismissThresholdPx = remember(density) { with(density) { 140.dp.toPx() } }
     val dragOffsetY = remember { Animatable(0f) }
+    var sheetHeightPx by remember { mutableFloatStateOf(0f) }
+    var isDismissing by remember { mutableStateOf(false) }
+    var dragJob by remember { mutableStateOf<Job?>(null) }
+    val transitionState = remember { MutableTransitionState(visible) }
+    transitionState.targetState = visible
 
     LaunchedEffect(visible) {
-        if (!visible) {
+        if (visible) {
+            dragJob?.cancel()
+            dragJob = null
+            isDismissing = false
+            dragOffsetY.snapTo(0f)
+        }
+    }
+
+    LaunchedEffect(visible, transitionState.isIdle) {
+        if (!visible && transitionState.isIdle) {
+            dragJob?.cancel()
+            dragJob = null
+            isDismissing = false
             dragOffsetY.snapTo(0f)
         }
     }
 
     val backdropAlpha by animateFloatAsState(
-        targetValue = if (visible) {
+        targetValue = if (visible && !isDismissing) {
             val dragProgress = (dragOffsetY.value / dismissThresholdPx).coerceIn(0f, 1f)
             0.80f * (1f - dragProgress * 0.55f)
         } else {
@@ -1585,29 +1628,50 @@ private fun FullPlayerPresentation(
     }
 
     AnimatedVisibility(
-        visible = visible,
+        visibleState = transitionState,
         enter = slideInVertically(
             animationSpec = IosSpringOffset,
             initialOffsetY = { it }
         ) + fadeIn(tween(220)),
-        exit = slideOutVertically(
-            animationSpec = IosSpringOffset,
-            targetOffsetY = { it }
-        ) + fadeOut(tween(180))
+        exit = if (isDismissing) {
+            ExitTransition.None
+        } else {
+            slideOutVertically(
+                animationSpec = IosSpringOffset,
+                targetOffsetY = { it }
+            ) + fadeOut(tween(180))
+        }
     ) {
         val dragModifier = Modifier.draggable(
             orientation = Orientation.Vertical,
+            enabled = !isDismissing,
             state = rememberDraggableState { delta ->
+                if (isDismissing) return@rememberDraggableState
                 val current = dragOffsetY.value
                 val resistance = if (current + delta < 0f) 0.25f else 0.92f
                 val next = (current + delta * resistance).coerceAtLeast(-48f)
                 scope.launch { dragOffsetY.snapTo(next) }
             },
+            onDragStarted = {
+                dragJob?.cancel()
+                dragJob = null
+            },
             onDragStopped = { velocity ->
+                if (isDismissing) return@draggable
                 if (dragOffsetY.value > dismissThresholdPx || velocity > 950f) {
-                    onDismiss()
+                    isDismissing = true
+                    val targetY = if (sheetHeightPx > 0f) sheetHeightPx else dismissThresholdPx * 4f
+                    val remaining = (1f - (dragOffsetY.value / targetY).coerceIn(0f, 1f))
+                    val durationMs = (remaining * 240f).toInt().coerceIn(80, 240)
+                    dragJob = scope.launch {
+                        dragOffsetY.animateTo(
+                            targetValue = targetY,
+                            animationSpec = tween(durationMs, easing = FastOutSlowInEasing)
+                        )
+                        onDismiss()
+                    }
                 } else {
-                    scope.launch { dragOffsetY.animateTo(0f, IosSpring) }
+                    dragJob = scope.launch { dragOffsetY.animateTo(0f, IosSpring) }
                 }
             }
         )
@@ -1617,10 +1681,18 @@ private fun FullPlayerPresentation(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer { translationY = dragOffsetY.value }
+                .onSizeChanged { if (it.height > 0) sheetHeightPx = it.height.toFloat() }
+                .graphicsLayer {
+                    val progress = (dragOffsetY.value / dismissThresholdPx).coerceIn(0f, 1f)
+                    translationY = dragOffsetY.value
+                    scaleX = 1f - progress * 0.035f
+                    scaleY = 1f - progress * 0.035f
+                    alpha = 1f - progress * 0.18f
+                }
                 .clip(RoundedCornerShape(topStart = cornerDp, topEnd = cornerDp))
+                .then(dragModifier)
         ) {
-            content(dragModifier)
+            content(Modifier)
         }
     }
 }
@@ -1678,7 +1750,7 @@ private fun TopHeader(
             GlassPillButton(
                 label = "Scan",
                 icon = Icons.Rounded.Refresh,
-                accent = true,
+                accent = false,
                 onClick = onScan
             )
             GlassPillButton(
@@ -3020,14 +3092,10 @@ private fun FullPlayerOverlay(
     onAddToPlaylist: () -> Unit
 ) {
     val context = LocalContext.current
-    val density = LocalDensity.current
     val safeDuration = durationMs.coerceAtLeast(1L)
     var draggingFraction by remember { mutableStateOf<Float?>(null) }
     val sliderFraction = draggingFraction ?: (positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
     var showLyrics by remember { mutableStateOf(false) }
-    var dragOffsetY by remember { mutableFloatStateOf(0f) }
-    val dragOffset by rememberUpdatedState(dragOffsetY)
-    val dragTarget = with(density) { 120.dp.toPx() }
 
     val cachedArtwork = remember(track.uri) {
         MetadataLoader.getCachedArtwork(track.uri, maxDimPx = 512, includePalette = true)
@@ -3080,28 +3148,7 @@ private fun FullPlayerOverlay(
     val playerBackdropState = rememberGlassBackdropState()
 
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .graphicsLayer {
-                translationY = dragOffsetY.coerceAtLeast(0f)
-                val progress = (dragOffsetY / dragTarget).coerceIn(0f, 1f)
-                scaleX = 1f - progress * 0.035f
-                scaleY = 1f - progress * 0.035f
-                alpha = 1f - progress * 0.18f
-            }
-            .pointerInput(Unit) {
-                detectVerticalDragGestures(
-                    onVerticalDrag = { change, dragAmount ->
-                        change.consume()
-                        dragOffsetY = (dragOffsetY + dragAmount).coerceAtLeast(0f)
-                    },
-                    onDragEnd = {
-                        if (dragOffsetY > dragTarget) onClose()
-                        else dragOffsetY = 0f
-                    },
-                    onDragCancel = { dragOffsetY = 0f }
-                )
-            }
+        modifier = Modifier.fillMaxSize()
     ) {
         // Dedicated ambient background layer captured by playerBackdropState (no seekbar/timer inside).
         Box(
@@ -3311,19 +3358,6 @@ private fun FullPlayerOverlay(
                                     clip = true
                                 }
                                 .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(24.dp))
-                                .pointerInput(track.id) {
-                                    detectVerticalDragGestures(
-                                        onVerticalDrag = { change, dragAmount ->
-                                            change.consume()
-                                            dragOffsetY = (dragOffsetY + dragAmount).coerceAtLeast(0f)
-                                        },
-                                        onDragEnd = {
-                                            if (dragOffsetY > dragTarget) onClose()
-                                            else dragOffsetY = 0f
-                                        },
-                                        onDragCancel = { dragOffsetY = 0f }
-                                    )
-                                }
                         )
                     }
                 } else {
