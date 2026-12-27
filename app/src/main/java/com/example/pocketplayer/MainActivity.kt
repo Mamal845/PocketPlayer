@@ -1280,133 +1280,69 @@ private fun PocketApp(player: Player?) {
                 }
             }
 
-            Box(
+            val miniTrack = currentTrack.takeUnless { fullPlayerOpen }
+            val dockCollapsed = isScrollingDown && miniTrack != null
+            Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                val dockCollapsed = isScrollingDown && currentTrack != null && !fullPlayerOpen
-                val dockTransition = remember { MutableTransitionState(dockCollapsed) }
-                dockTransition.targetState = dockCollapsed
-
-                val dockSpacing by animateDpAsState(
-                    targetValue = if (dockCollapsed) 8.dp else 10.dp,
-                    animationSpec = spring<Dp>(dampingRatio = 1.0f, stiffness = 260f),
-                    label = "dockSpacing"
-                )
-
-                val activeTabInteraction = remember { MutableInteractionSource() }
-                val activeTabName = when (tab) {
-                    0 -> "Home"
-                    1 -> "Search"
-                    else -> "Library"
-                }
-                val activeTabIcon = when (tab) {
-                    0 -> Icons.Rounded.Home
-                    1 -> Icons.Rounded.Search
-                    else -> Icons.Rounded.LibraryMusic
-                }
-
-                AnimatedVisibility(
-                    visibleState = dockTransition,
-                    enter = fadeIn(tween(160)),
-                    exit = fadeOut(tween(140)),
-                    label = "dockCollapsed"
-                ) {
-                    // Collapsed dock: MiniPlayer beside single active-tab button in one row
+                miniTrack?.let { track ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(dockSpacing),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(56.dp)
-                                .liquidClickable(interactionSource = activeTabInteraction, shape = CircleShape, type = LiquidType.ICON, enableHaptic = true, onClick = {
-                                    tab = (tab + 1) % 3
-                                })
-                                .glassSurface(shape = CircleShape, active = false),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = activeTabIcon,
-                                contentDescription = activeTabName,
-                                tint = Color.White.copy(alpha = 0.9f),
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
-
-                        Box(modifier = Modifier.weight(1f)) {
-                            currentTrack?.let { track ->
-                                val effectiveDuration = durationMs.takeIf { it > 0L } ?: track.durationMs.coerceAtLeast(1L)
-                                val progress = (positionMs.toFloat() / effectiveDuration.toFloat()).coerceIn(0f, 1f)
-                                MiniPlayerCard(
-                                    track = track,
-                                    isPlaying = isPlaying,
-                                    progress = progress,
-                                    ambientColor = ambientColor,
-                                    onOpen = { fullPlayerOpen = true },
-                                    onOpenQueue = { queueSheetOpen = true },
-                                    onTogglePlay = ::togglePlayPause,
-                                    onNext = ::skipNext
-                                )
-                            }
-                        }
-                    }
-                }
-
-                AnimatedVisibility(
-                    visibleState = dockTransition,
-                    enter = fadeIn(tween(160)),
-                    exit = fadeOut(tween(140)),
-                    label = "dockExpanded"
-                ) {
-                    // Expanded dock: Stacked MiniPlayer and Nav
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(dockSpacing)
-                    ) {
-                        AnimatedVisibility(
-                            visible = currentTrack != null && !fullPlayerOpen,
-                            enter = slideInVertically(
-                                animationSpec = IosSpringOffset,
-                                initialOffsetY = { it }
-                            ) + fadeIn(tween(200)),
-                            exit = slideOutVertically(
-                                animationSpec = IosSpringOffset,
-                                targetOffsetY = { it }
-                            ) + fadeOut(tween(150))
-                        ) {
-                            currentTrack?.let { track ->
-                                val effectiveDuration = durationMs.takeIf { it > 0L } ?: track.durationMs.coerceAtLeast(1L)
-                                val progress = (positionMs.toFloat() / effectiveDuration.toFloat()).coerceIn(0f, 1f)
-                                MiniPlayerCard(
-                                    track = track,
-                                    isPlaying = isPlaying,
-                                    progress = progress,
-                                    ambientColor = ambientColor,
-                                    onOpen = { fullPlayerOpen = true },
-                                    onOpenQueue = { queueSheetOpen = true },
-                                    onTogglePlay = ::togglePlayPause,
-                                    onNext = ::skipNext
+                        if (dockCollapsed) {
+                            val homeInteraction = remember { MutableInteractionSource() }
+                            Box(
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .liquidClickable(
+                                        interactionSource = homeInteraction,
+                                        shape = CircleShape,
+                                        type = LiquidType.ICON,
+                                        enableHaptic = true,
+                                        onClick = { tab = 0 }
+                                    )
+                                    .glassSurface(shape = CircleShape, active = true, tintColor = Color.White),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Home,
+                                    contentDescription = "Home",
+                                    tint = Color.White.copy(alpha = 0.9f),
+                                    modifier = Modifier.size(24.dp)
                                 )
                             }
                         }
 
-                        LiquidGlassNavBar(
-                            selectedTab = tab,
-                            onSelectTab = { tab = it }
+                        val effectiveDuration = durationMs.takeIf { it > 0L } ?: track.durationMs.coerceAtLeast(1L)
+                        MiniPlayerCard(
+                            track = track,
+                            isPlaying = isPlaying,
+                            progress = (positionMs.toFloat() / effectiveDuration.toFloat()).coerceIn(0f, 1f),
+                            compact = dockCollapsed,
+                            modifier = Modifier.weight(1f),
+                            onOpen = { fullPlayerOpen = true },
+                            onOpenQueue = { queueSheetOpen = true },
+                            onTogglePlay = ::togglePlayPause,
+                            onNext = ::skipNext
                         )
                     }
                 }
+
+                if (!dockCollapsed) {
+                    LiquidGlassNavBar(selectedTab = tab, onSelectTab = { tab = it })
+                }
             }
 
-            val hasMiniPlayer = currentTrack != null && !fullPlayerOpen
             val glassControlsBottomOffset = when {
-                hasMiniPlayer && !isScrollingDown -> 164.dp
-                hasMiniPlayer -> 90.dp
+                dockCollapsed -> 90.dp
+                miniTrack != null -> 164.dp
                 else -> 84.dp
             }
 
@@ -1774,7 +1710,7 @@ private fun GlassPillButton(
     Row(
         modifier = Modifier
             .liquidClickable(interactionSource = interactionSource, shape = PillShape, type = LiquidType.PILL, onClick = onClick)
-            .glassSurface(shape = PillShape, active = accent)
+            .glassSurface(shape = PillShape, active = accent, tintColor = Color.White)
             .padding(horizontal = 13.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -1782,12 +1718,12 @@ private fun GlassPillButton(
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = if (accent) AccentSky else Color.White.copy(alpha = 0.9f),
+            tint = Color.White.copy(alpha = if (accent) 1f else 0.9f),
             modifier = Modifier.size(15.dp)
         )
         Text(
             text = label,
-            color = if (accent) AccentSky else Color.White,
+            color = Color.White,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold
         )
@@ -1934,12 +1870,12 @@ private fun HomeTab(
                     Box(
                         modifier = Modifier
                             .liquidClickable(interactionSource = moodInteraction, shape = PillShape, type = LiquidType.PILL, onClick = { selectedMood = mood })
-                            .glassSurface(shape = PillShape, active = selected)
+                            .glassSurface(shape = PillShape, active = selected, tintColor = Color.White)
                             .padding(horizontal = 16.dp, vertical = 8.dp)
                     ) {
                         Text(
                             text = mood,
-                            color = if (selected) AccentSky else Color.White.copy(alpha = 0.78f),
+                            color = if (selected) Color.White else Color.White.copy(alpha = 0.78f),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -2397,12 +2333,12 @@ private fun GlassFilterPill(
     Box(
         modifier = Modifier
             .liquidClickable(interactionSource = interactionSource, shape = PillShape, type = LiquidType.PILL, onClick = onClick)
-            .glassSurface(shape = PillShape, active = selected)
+            .glassSurface(shape = PillShape, active = selected, tintColor = Color.White)
             .padding(horizontal = 15.dp, vertical = 8.dp)
     ) {
         Text(
             text = label,
-            color = if (selected) AccentSky else Color.White.copy(alpha = 0.78f),
+            color = if (selected) Color.White else Color.White.copy(alpha = 0.78f),
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.Medium
         )
@@ -2808,7 +2744,8 @@ private fun MiniPlayerCard(
     track: AudioTrack,
     isPlaying: Boolean,
     progress: Float,
-    ambientColor: Color,
+    compact: Boolean,
+    modifier: Modifier,
     onOpen: () -> Unit,
     onOpenQueue: () -> Unit,
     onTogglePlay: () -> Unit,
@@ -2819,10 +2756,12 @@ private fun MiniPlayerCard(
     val glassStyle = LocalGlassStyle.current
     val clearTextShadow = rememberClearTextShadow(glassStyle)
     val isLensGlass = glassStyle == GlassStyle.LIQUID || glassStyle == GlassStyle.CLEAR
+    val artworkSize = if (compact) 36.dp else 44.dp
+    val sideButtonSize = if (compact) 30.dp else 34.dp
+    val playButtonSize = if (compact) 34.dp else 38.dp
 
     Box(
-        modifier = Modifier
-            .fillMaxWidth()
+        modifier = modifier
             .glassOuterShadow(style = glassStyle, shape = cardShape)
             .liquidClickable(interactionSource = miniInteraction, shape = cardShape, type = LiquidType.CARD, onClick = onOpen)
     ) {
@@ -2843,17 +2782,15 @@ private fun MiniPlayerCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 6.dp),
+                .padding(horizontal = if (compact) 6.dp else 10.dp)
+                .padding(top = 8.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 10.dp)
         ) {
             TrackArtwork(
                 uri = track.uri,
-                size = 44.dp,
-                corner = 22.dp,
-                isActive = true,
-                isPlaying = isPlaying,
-                showEqualizerOverlay = isPlaying
+                size = artworkSize,
+                corner = artworkSize / 2
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -2880,11 +2817,11 @@ private fun MiniPlayerCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 val queueInteraction = remember { MutableInteractionSource() }
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(sideButtonSize)
                         .liquidClickable(interactionSource = queueInteraction, shape = CircleShape, type = LiquidType.ICON, onClick = onOpenQueue)
                         .then(
                             if (isLensGlass) {
@@ -2908,7 +2845,7 @@ private fun MiniPlayerCard(
                 val playInteraction = remember { MutableInteractionSource() }
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(playButtonSize)
                         .liquidClickable(interactionSource = playInteraction, shape = CircleShape, type = LiquidType.ICON, enableHaptic = true, onClick = onTogglePlay)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = if (isLensGlass) 0.12f else 0.16f))
@@ -2926,7 +2863,7 @@ private fun MiniPlayerCard(
                 val nextInteraction = remember { MutableInteractionSource() }
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(sideButtonSize)
                         .liquidClickable(interactionSource = nextInteraction, shape = CircleShape, type = LiquidType.ICON, enableHaptic = true, onClick = onNext)
                         .then(
                             if (isLensGlass) {
@@ -2963,7 +2900,7 @@ private fun MiniPlayerCard(
                     .fillMaxWidth(progress.coerceIn(0f, 1f))
                     .fillMaxHeight()
                     .clip(CircleShape)
-                    .background(Brush.horizontalGradient(listOf(SeekMint, SeekLimeMid, SeekLimeEnd)))
+                    .background(Color.White)
             )
         }
         }
@@ -3017,10 +2954,10 @@ private fun LiquidGlassNavBar(
                     .width(tabWidth)
                     .fillMaxHeight()
                     .clip(PillShape)
-                    .background(Color.White.copy(alpha = 0.10f))
+                    .background(Color.White.copy(alpha = 0.16f))
                     .border(
                         width = 0.75.dp,
-                        color = Color.White.copy(alpha = 0.22f),
+                        color = Color.White.copy(alpha = 0.32f),
                         shape = PillShape
                     )
             )
@@ -4385,7 +4322,7 @@ private fun EmptyStateCard(
                 GlassPillButton(
                     label = actionLabel,
                     icon = Icons.Rounded.Refresh,
-                    accent = true,
+                    accent = false,
                     onClick = onAction
                 )
                 if (secondaryLabel != null && onSecondary != null) {
