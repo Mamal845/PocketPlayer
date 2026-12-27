@@ -198,6 +198,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -401,28 +402,28 @@ private class LiquidOutlineCache {
 }
 
 private val LiquidIconPressSpec = spring<Float>(
-    dampingRatio = 0.72f,
-    stiffness = Spring.StiffnessHigh
+    dampingRatio = 0.85f,
+    stiffness = 3500f
 )
 private val LiquidIconReleaseSpec = spring<Float>(
-    dampingRatio = Spring.DampingRatioMediumBouncy,
-    stiffness = Spring.StiffnessMediumLow
+    dampingRatio = 0.66f,
+    stiffness = 1200f
 )
 private val LiquidCardPressSpec = spring<Float>(
-    dampingRatio = 0.75f,
-    stiffness = Spring.StiffnessHigh
+    dampingRatio = 0.88f,
+    stiffness = 3500f
 )
 private val LiquidCardReleaseSpec = spring<Float>(
     dampingRatio = 0.72f,
-    stiffness = Spring.StiffnessMediumLow
+    stiffness = 1200f
 )
 private val LiquidPillPressSpec = spring<Float>(
-    dampingRatio = 0.72f,
-    stiffness = Spring.StiffnessHigh
+    dampingRatio = 0.85f,
+    stiffness = 3500f
 )
 private val LiquidPillReleaseSpec = spring<Float>(
     dampingRatio = 0.68f,
-    stiffness = Spring.StiffnessMediumLow
+    stiffness = 1200f
 )
 
 internal fun Modifier.liquidClickable(
@@ -479,22 +480,45 @@ internal fun Modifier.liquidClickable(
     }
 
     val currentEnableHaptic by rememberUpdatedState(enableHaptic)
+    val currentPressSpec by rememberUpdatedState(pressSpec)
+    val currentReleaseSpec by rememberUpdatedState(releaseSpec)
 
     LaunchedEffect(resolvedInteraction) {
+        val minPressDurationMs = 48L
+        var pressStartNanos = 0L
+        var pressJob: Job? = null
+        var releaseJob: Job? = null
+
         resolvedInteraction.interactions.collect { interaction ->
             when (interaction) {
                 is PressInteraction.Press -> {
+                    releaseJob?.cancel()
+                    pressJob?.cancel()
+                    pressStartNanos = System.nanoTime()
                     if (currentEnableHaptic) {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     }
-                    launch {
-                        pressProgress.animateTo(1f, pressSpec)
+                    pressJob = launch {
+                        pressProgress.animateTo(1f, currentPressSpec)
                     }
                 }
-                is PressInteraction.Release,
+                is PressInteraction.Release -> {
+                    releaseJob?.cancel()
+                    releaseJob = launch {
+                        val elapsedMs = (System.nanoTime() - pressStartNanos) / 1_000_000L
+                        val remainingMs = minPressDurationMs - elapsedMs
+                        if (remainingMs > 0L && pressProgress.value < 0.9f) {
+                            delay(remainingMs)
+                        }
+                        pressJob?.cancel()
+                        pressProgress.animateTo(0f, currentReleaseSpec)
+                    }
+                }
                 is PressInteraction.Cancel -> {
-                    launch {
-                        pressProgress.animateTo(0f, releaseSpec)
+                    releaseJob?.cancel()
+                    pressJob?.cancel()
+                    releaseJob = launch {
+                        pressProgress.animateTo(0f, currentReleaseSpec)
                     }
                 }
             }
