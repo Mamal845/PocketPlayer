@@ -402,7 +402,7 @@ private class LiquidOutlineCache {
 
 private val LiquidIconPressSpec = spring<Float>(
     dampingRatio = 0.72f,
-    stiffness = Spring.StiffnessMediumHigh
+    stiffness = Spring.StiffnessHigh
 )
 private val LiquidIconReleaseSpec = spring<Float>(
     dampingRatio = Spring.DampingRatioMediumBouncy,
@@ -410,7 +410,7 @@ private val LiquidIconReleaseSpec = spring<Float>(
 )
 private val LiquidCardPressSpec = spring<Float>(
     dampingRatio = 0.75f,
-    stiffness = Spring.StiffnessMediumHigh
+    stiffness = Spring.StiffnessHigh
 )
 private val LiquidCardReleaseSpec = spring<Float>(
     dampingRatio = 0.72f,
@@ -418,7 +418,7 @@ private val LiquidCardReleaseSpec = spring<Float>(
 )
 private val LiquidPillPressSpec = spring<Float>(
     dampingRatio = 0.72f,
-    stiffness = Spring.StiffnessMediumHigh
+    stiffness = Spring.StiffnessHigh
 )
 private val LiquidPillReleaseSpec = spring<Float>(
     dampingRatio = 0.68f,
