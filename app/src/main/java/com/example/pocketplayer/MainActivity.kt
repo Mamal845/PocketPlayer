@@ -51,7 +51,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -180,6 +179,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -1283,13 +1283,15 @@ private fun PocketApp(player: Player?) {
                 }
             }
 
+            val selectTab: (Int) -> Unit = { tab = it }
             val miniTrack = currentTrack.takeUnless { fullPlayerOpen }
             val dockCollapsed = isScrollingDown && miniTrack != null
-            val dockProgress by animateFloatAsState(
+            val dockMorph by animateFloatAsState(
                 targetValue = if (dockCollapsed) 1f else 0f,
                 animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
                 label = "dockMorphProgress"
             )
+            val dockProgress = dockMorph.coerceIn(0f, 1f)
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -1305,6 +1307,7 @@ private fun PocketApp(player: Player?) {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         val homeInteraction = remember { MutableInteractionSource() }
+                        val homeGlassStyle = LocalGlassStyle.current
                         Box(
                             modifier = Modifier
                                 .width(56.dp * dockProgress)
@@ -1314,23 +1317,34 @@ private fun PocketApp(player: Player?) {
                                     scaleX = dockProgress.coerceAtLeast(0.01f)
                                     scaleY = dockProgress.coerceAtLeast(0.01f)
                                 }
-                                .clip(CircleShape)
+                                .glassOuterShadow(style = homeGlassStyle, shape = CircleShape)
                                 .liquidClickable(
                                     interactionSource = homeInteraction,
                                     shape = CircleShape,
                                     type = LiquidType.ICON,
                                     enabled = dockProgress > 0.5f,
                                     enableHaptic = true,
-                                    onClick = { tab = 0 }
-                                )
-                                .glassSurface(shape = CircleShape, active = true, tintColor = Color.White),
+                                    onClick = { selectTab(HomeTabId) }
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .clip(CircleShape)
+                                    .experimentalGlassBackdrop(
+                                        style = homeGlassStyle,
+                                        shape = CircleShape,
+                                        cornerRadius = 999.dp
+                                    )
+                            )
                             Icon(
                                 imageVector = Icons.Rounded.Home,
                                 contentDescription = "Home",
                                 tint = Color.White.copy(alpha = 0.9f),
-                                modifier = Modifier.size(24.dp)
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clearGlassIconScrim(homeGlassStyle, CircleShape)
                             )
                         }
 
@@ -1352,7 +1366,7 @@ private fun PocketApp(player: Player?) {
                 if (dockProgress < 0.999f) {
                     LiquidGlassNavBar(
                         selectedTab = tab,
-                        onSelectTab = { tab = it },
+                        onSelectTab = selectTab,
                         visibility = 1f - dockProgress
                     )
                 }
@@ -2938,6 +2952,7 @@ private fun MiniPlayerCard(
     }
 }
 
+private const val HomeTabId = 0
 private data class NavItem(val tabId: Int, val label: String, val icon: ImageVector)
 
 @Composable
@@ -2950,7 +2965,7 @@ private fun LiquidGlassNavBar(
     val clearTextShadow = rememberClearTextShadow(glassStyle)
     val navItems = remember {
         listOf(
-            NavItem(0, "Home", Icons.Rounded.Home),
+            NavItem(HomeTabId, "Home", Icons.Rounded.Home),
             NavItem(1, "Search", Icons.Rounded.Search),
             NavItem(2, "Library", Icons.Rounded.LibraryMusic)
         )
@@ -2961,8 +2976,27 @@ private fun LiquidGlassNavBar(
     val isInteractive = visibility > 0.5f
     val bubbleExpand = remember { Animatable(0f) }
     val gestureScope = rememberCoroutineScope()
-    var hoveredSlot by remember { mutableIntStateOf(activeSlot) }
-    var bubbleCenterPx by remember { mutableFloatStateOf(0f) }
+    var scrubSlot by remember { mutableStateOf<Float?>(null) }
+    var pendingSlot by remember { mutableIntStateOf(-1) }
+    val previewSlot = scrubSlot
+        ?: pendingSlot.takeIf { it >= 0 && it != activeSlot }?.plus(0.5f)
+    val hoveredSlot = previewSlot?.toInt()?.coerceIn(navItems.indices) ?: activeSlot
+    val bubbleCenter = previewSlot?.coerceIn(0.5f, navItems.size - 0.5f) ?: (activeSlot + 0.5f)
+    var bubbleJob by remember { mutableStateOf<Job?>(null) }
+
+    fun animateBubble(expand: Boolean, tap: Boolean = false) {
+        bubbleJob?.cancel()
+        bubbleJob = gestureScope.launch {
+            if (tap) bubbleExpand.snapTo(1f)
+            bubbleExpand.animateTo(
+                if (expand) 1f else 0f,
+                spring(
+                    dampingRatio = if (expand) 0.72f else 0.78f,
+                    stiffness = if (expand) 420f else 380f
+                )
+            )
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -2991,13 +3025,23 @@ private fun LiquidGlassNavBar(
                 .padding(4.dp)
         ) {
             val tabWidth = maxWidth / navItems.size
+            LaunchedEffect(activeSlot, tabWidth, isInteractive) {
+                if (!isInteractive) {
+                    bubbleJob?.cancel()
+                    scrubSlot = null
+                    pendingSlot = -1
+                    bubbleExpand.snapTo(0f)
+                } else if (pendingSlot == activeSlot) {
+                    pendingSlot = -1
+                }
+            }
             val pillStart by animateDpAsState(
-                targetValue = tabWidth * activeSlot,
+                targetValue = tabWidth * (bubbleCenter - 0.5f),
                 animationSpec = spring(dampingRatio = 0.76f, stiffness = 550f),
                 label = "navPillLeadingEdge"
             )
             val pillEnd by animateDpAsState(
-                targetValue = tabWidth * (activeSlot + 1),
+                targetValue = tabWidth * (bubbleCenter + 0.5f),
                 animationSpec = spring(dampingRatio = 0.76f, stiffness = 320f),
                 label = "navPillTrailingEdge"
             )
@@ -3024,50 +3068,74 @@ private fun LiquidGlassNavBar(
                         if (!isInteractive) return@pointerInput
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
-                            val slotWidth = size.width.toFloat() / currentNavItems.size
-                            var slot = (down.position.x / slotWidth).toInt().coerceIn(0, currentNavItems.lastIndex)
+                            val slotWidthPx = size.width.toFloat() / currentNavItems.size
+                            var slot = (down.position.x / slotWidthPx).toInt()
+                                .coerceIn(0, currentNavItems.lastIndex)
                             var dragging = false
+                            var canceled = false
+                            var released = false
                             var distance = 0f
                             var x = down.position.x
-                            while (true) {
-                                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                                x = change.position.x
-                                distance += (change.position - change.previousPosition).getDistance()
-                                if (!change.pressed) break
-                                if (distance >= viewConfiguration.touchSlop) dragging = true
-                                if (dragging) {
-                                    slot = (x / slotWidth).toInt().coerceIn(0, currentNavItems.lastIndex)
-                                    hoveredSlot = slot
-                                    bubbleCenterPx = x.coerceIn(slotWidth / 2f, size.width - slotWidth / 2f)
-                                    gestureScope.launch {
-                                        bubbleExpand.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 420f))
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    if (event.changes.any { it.id != down.id && it.pressed }) {
+                                        canceled = true
+                                        break
                                     }
-                                    change.consume()
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                    if (change == null) {
+                                        canceled = true
+                                        break
+                                    }
+                                    x = change.position.x
+                                    distance += (change.position - change.previousPosition).getDistance()
+                                    if (!change.pressed) {
+                                        released = true
+                                        break
+                                    }
+                                    if (distance >= viewConfiguration.touchSlop) dragging = true
+                                    if (dragging) {
+                                        slot = (x / slotWidthPx).toInt()
+                                            .coerceIn(0, currentNavItems.lastIndex)
+                                        scrubSlot = x / slotWidthPx
+                                        if (bubbleJob?.isActive != true) animateBubble(expand = true)
+                                        change.consume()
+                                    }
                                 }
-                            }
-                            if (!dragging) {
-                                slot = (down.position.x / slotWidth).toInt().coerceIn(0, currentNavItems.lastIndex)
-                                bubbleCenterPx = slotWidth * (slot + 0.5f)
-                                gestureScope.launch { bubbleExpand.snapTo(1f) }
-                            }
-                            hoveredSlot = slot
-                            currentOnSelectTab(currentNavItems[slot].tabId)
-                            gestureScope.launch {
-                                bubbleExpand.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 380f))
+                            } finally {
+                                if (canceled || !released) {
+                                    scrubSlot = null
+                                    pendingSlot = -1
+                                    bubbleJob?.cancel()
+                                    gestureScope.launch {
+                                        bubbleExpand.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 380f))
+                                    }
+                                } else {
+                                    if (!dragging) {
+                                        slot = (down.position.x / slotWidthPx).toInt()
+                                            .coerceIn(0, currentNavItems.lastIndex)
+                                        animateBubble(expand = true, tap = true)
+                                    } else {
+                                        slot = scrubSlot?.toInt()?.coerceIn(0, currentNavItems.lastIndex) ?: slot
+                                    }
+                                    val targetTab = currentNavItems[slot].tabId
+                                    pendingSlot = slot
+                                    scrubSlot = null
+                                    currentOnSelectTab(targetTab)
+                                    animateBubble(expand = false)
+                                }
                             }
                         }
                     }
             ) {
                 navItems.forEachIndexed { index, item ->
-                    val label = item.label
-                    val icon = item.icon
                     val selected = index == hoveredSlot
                     val contentColor by animateColorAsState(
                         targetValue = if (selected) Color.White else Color.White.copy(alpha = 0.62f),
                         animationSpec = tween(200),
                         label = "navTint_$index"
                     )
-                    val navInteraction = remember { MutableInteractionSource() }
                     Row(
                         modifier = Modifier
                             .weight(1f)
@@ -3077,14 +3145,14 @@ private fun LiquidGlassNavBar(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = icon,
-                            contentDescription = label,
+                            imageVector = item.icon,
+                            contentDescription = item.label,
                             tint = contentColor,
                             modifier = Modifier.size(19.dp)
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = label,
+                            text = item.label,
                             color = contentColor,
                             style = if (clearTextShadow != null) {
                                 MaterialTheme.typography.labelLarge.copy(shadow = clearTextShadow)
