@@ -20,6 +20,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -50,6 +51,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -158,6 +160,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
@@ -182,6 +186,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
@@ -206,6 +211,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @Immutable
 internal data class AudioTrack(
@@ -1208,14 +1214,11 @@ private fun PocketApp(player: Player?) {
 
                 Spacer(Modifier.height(14.dp))
 
-                AnimatedContent(
+                Crossfade(
                     targetState = tab,
+                    animationSpec = tween(durationMillis = 220),
                     modifier = Modifier.weight(1f),
-                    transitionSpec = {
-                        (fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 18 })
-                            .togetherWith(fadeOut(tween(110)))
-                    },
-                    label = "tabTransition"
+                    label = "mainTabCrossfade"
                 ) { currentTab ->
                     when (currentTab) {
                         0 -> HomeTab(
@@ -2935,6 +2938,8 @@ private fun MiniPlayerCard(
     }
 }
 
+private data class NavItem(val tabId: Int, val label: String, val icon: ImageVector)
+
 @Composable
 private fun LiquidGlassNavBar(
     selectedTab: Int,
@@ -2943,17 +2948,25 @@ private fun LiquidGlassNavBar(
 ) {
     val glassStyle = LocalGlassStyle.current
     val clearTextShadow = rememberClearTextShadow(glassStyle)
-    val items = listOf(
-        "Home" to Icons.Rounded.Home,
-        "Search" to Icons.Rounded.Search,
-        "Library" to Icons.Rounded.LibraryMusic
-    )
+    val navItems = remember {
+        listOf(
+            NavItem(0, "Home", Icons.Rounded.Home),
+            NavItem(1, "Search", Icons.Rounded.Search),
+            NavItem(2, "Library", Icons.Rounded.LibraryMusic)
+        )
+    }
+    val activeSlot = navItems.indexOfFirst { it.tabId == selectedTab }.coerceAtLeast(0)
+    val currentNavItems by rememberUpdatedState(navItems)
+    val currentOnSelectTab by rememberUpdatedState(onSelectTab)
+    val isInteractive = visibility > 0.5f
+    val bubbleExpand = remember { Animatable(0f) }
+    var hoveredSlot by remember { mutableIntStateOf(activeSlot) }
+    var bubbleCenterPx by remember { mutableFloatStateOf(0f) }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(60.dp * visibility)
-            .clip(PillShape)
             .graphicsLayer {
                 alpha = visibility
                 scaleX = 1f - (1f - visibility) * 0.04f
@@ -2974,17 +2987,16 @@ private fun LiquidGlassNavBar(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .clip(PillShape)
                 .padding(4.dp)
         ) {
-            val tabWidth = maxWidth / items.size
+            val tabWidth = maxWidth / navItems.size
             val pillStart by animateDpAsState(
-                targetValue = tabWidth * selectedTab,
+                targetValue = tabWidth * activeSlot,
                 animationSpec = spring(dampingRatio = 0.76f, stiffness = 550f),
                 label = "navPillLeadingEdge"
             )
             val pillEnd by animateDpAsState(
-                targetValue = tabWidth * (selectedTab + 1),
+                targetValue = tabWidth * (activeSlot + 1),
                 animationSpec = spring(dampingRatio = 0.76f, stiffness = 320f),
                 label = "navPillTrailingEdge"
             )
@@ -3004,11 +3016,49 @@ private fun LiquidGlassNavBar(
                     )
             )
 
-            Row(modifier = Modifier.fillMaxSize()) {
-                items.forEachIndexed { index, (label, icon) ->
-                    val selected = index == selectedTab
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(isInteractive) {
+                        if (!isInteractive) return@pointerInput
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val slotWidth = size.width.toFloat() / currentNavItems.size
+                            var slot = (down.position.x / slotWidth).toInt().coerceIn(0, currentNavItems.lastIndex)
+                            var dragging = false
+                            var distance = 0f
+                            var x = down.position.x
+                            while (true) {
+                                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                                x = change.position.x
+                                distance += change.positionChange().getDistance()
+                                if (!change.pressed) break
+                                if (distance >= viewConfiguration.touchSlop) dragging = true
+                                if (dragging) {
+                                    slot = (x / slotWidth).toInt().coerceIn(0, currentNavItems.lastIndex)
+                                    hoveredSlot = slot
+                                    bubbleCenterPx = x.coerceIn(slotWidth / 2f, size.width - slotWidth / 2f)
+                                    bubbleExpand.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 420f))
+                                    change.consume()
+                                }
+                            }
+                            if (!dragging) {
+                                slot = (down.position.x / slotWidth).toInt().coerceIn(0, currentNavItems.lastIndex)
+                                bubbleCenterPx = slotWidth * (slot + 0.5f)
+                                bubbleExpand.snapTo(1f)
+                            }
+                            hoveredSlot = slot
+                            currentOnSelectTab(currentNavItems[slot].tabId)
+                            bubbleExpand.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 380f))
+                        }
+                    }
+            ) {
+                navItems.forEachIndexed { index, item ->
+                    val label = item.label
+                    val icon = item.icon
+                    val selected = index == hoveredSlot
                     val contentColor by animateColorAsState(
-                        targetValue = if (selected) Color.White else Color.White.copy(alpha = 0.72f),
+                        targetValue = if (selected) Color.White else Color.White.copy(alpha = 0.62f),
                         animationSpec = tween(200),
                         label = "navTint_$index"
                     )
@@ -3017,7 +3067,6 @@ private fun LiquidGlassNavBar(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .liquidClickable(interactionSource = navInteraction, shape = PillShape, type = LiquidType.PILL, enabled = visibility > 0.5f, enableHaptic = true, onClick = { onSelectTab(index) })
                             .clip(PillShape),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
