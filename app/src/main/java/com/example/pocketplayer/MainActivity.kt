@@ -1675,7 +1675,7 @@ private fun FullPlayerPresentation(
                             androidx.compose.ui.geometry.CornerRadius(curCorner, curCorner)
                         )
                     )
-                    androidx.compose.ui.graphics.drawscope.clipPath(morphPath) {
+                    clipPath(morphPath) {
                         drawRect(Color(0xFF0A0A0D).copy(alpha = lerpF(0.86f, 1f, p)))
                         this@drawWithContent.drawContent()
                         if (p < 0.96f) {
