@@ -25,6 +25,7 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.RepeatMode
@@ -156,7 +157,9 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -166,6 +169,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -176,7 +180,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -633,6 +639,8 @@ private fun PocketApp(player: Player?) {
 
     var tab by remember { mutableIntStateOf(0) }
     var fullPlayerOpen by remember { mutableStateOf(false) }
+    val playerExpand = remember { Animatable(0f) }
+    val miniPlayerBounds = remember { MiniPlayerBoundsHolder() }
     var queueSheetOpen by remember { mutableStateOf(false) }
     var glassSheetOpen by remember { mutableStateOf(false) }
     var glassStyle by remember { mutableStateOf(loadGlassStyle(context)) }
@@ -758,6 +766,8 @@ private fun PocketApp(player: Player?) {
         tracks.firstOrNull { it.id == qTrack.id } ?: qTrack
     }
     val currentTrackId = currentTrack?.id
+    var lastFullTrack by remember { mutableStateOf(currentTrack) }
+    if (currentTrack != null) lastFullTrack = currentTrack
 
     val currentArtworkUri = currentTrack?.uri
     val cachedCurrentArtwork = remember(currentArtworkUri) {
@@ -1197,6 +1207,11 @@ private fun PocketApp(player: Player?) {
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black)
+                .onGloballyPositioned { coords ->
+                    val rootPosition = coords.positionInRoot()
+                    miniPlayerBounds.rootX = rootPosition.x
+                    miniPlayerBounds.rootY = rootPosition.y
+                }
         ) {
             Column(
                 modifier = Modifier
@@ -1354,7 +1369,20 @@ private fun PocketApp(player: Player?) {
                             isPlaying = isPlaying,
                             progress = (positionMs.toFloat() / effectiveDuration.toFloat()).coerceIn(0f, 1f),
                             compactProgress = dockProgress,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f)
+                                .onGloballyPositioned { coords ->
+                                    if (!fullPlayerOpen && coords.size.width > 0 && coords.size.height > 0) {
+                                        val position = coords.positionInRoot()
+                                        miniPlayerBounds.left = position.x - miniPlayerBounds.rootX
+                                        miniPlayerBounds.top = position.y - miniPlayerBounds.rootY
+                                        miniPlayerBounds.width = coords.size.width.toFloat()
+                                        miniPlayerBounds.height = coords.size.height.toFloat()
+                                        miniPlayerBounds.hasBounds = true
+                                    }
+                                }
+                                .graphicsLayer {
+                                    alpha = (1f - (playerExpand.value / 0.25f)).coerceIn(0f, 1f)
+                                },
                             onOpen = { fullPlayerOpen = true },
                             onOpenQueue = { queueSheetOpen = true },
                             onTogglePlay = ::togglePlayPause,
@@ -1391,9 +1419,11 @@ private fun PocketApp(player: Player?) {
 
             FullPlayerPresentation(
                 visible = fullPlayerOpen && currentTrack != null,
+                expandProgress = playerExpand,
+                miniPlayerBounds = miniPlayerBounds,
                 onDismiss = { fullPlayerOpen = false }
             ) { dragHandleModifier ->
-                currentTrack?.let { track ->
+                (currentTrack ?: lastFullTrack)?.let { track ->
                     FullPlayerOverlay(
                         track = track,
                         isPlaying = isPlaying,
@@ -1542,77 +1572,56 @@ private fun PocketApp(player: Player?) {
     }
 }
 
+private class MiniPlayerBoundsHolder {
+    var rootX: Float = 0f
+    var rootY: Float = 0f
+    var left: Float = 0f
+    var top: Float = 0f
+    var width: Float = 0f
+    var height: Float = 0f
+    var hasBounds: Boolean = false
+}
+
+private fun lerpF(start: Float, stop: Float, fraction: Float): Float = start + (stop - start) * fraction
+
 @Composable
 private fun FullPlayerPresentation(
     visible: Boolean,
+    expandProgress: Animatable<Float, AnimationVector1D>,
+    miniPlayerBounds: MiniPlayerBoundsHolder,
     onDismiss: () -> Unit,
     content: @Composable (dragHandleModifier: Modifier) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val dismissThresholdPx = remember(density) { with(density) { 140.dp.toPx() } }
+    val defaultCapsuleHeight = remember(density) { with(density) { 64.dp.toPx() } }
+    val defaultCapsuleMargin = remember(density) { with(density) { 16.dp.toPx() } }
     val dragOffsetY = remember { Animatable(0f) }
+    val morphPath = remember { androidx.compose.ui.graphics.Path() }
+    val rimStroke = remember(density) { androidx.compose.ui.graphics.drawscope.Stroke(with(density) { 1.dp.toPx() }) }
     var sheetHeightPx by remember { mutableFloatStateOf(0f) }
     var isDismissing by remember { mutableStateOf(false) }
     var dragJob by remember { mutableStateOf<Job?>(null) }
-    val transitionState = remember { MutableTransitionState(visible) }
-    transitionState.targetState = visible
 
     LaunchedEffect(visible) {
+        dragJob?.cancel()
+        dragJob = null
         if (visible) {
-            dragJob?.cancel()
-            dragJob = null
             isDismissing = false
             dragOffsetY.snapTo(0f)
-        }
-    }
-
-    LaunchedEffect(visible, transitionState.isIdle) {
-        if (!visible && transitionState.isIdle) {
-            dragJob?.cancel()
-            dragJob = null
-            isDismissing = false
+            expandProgress.animateTo(1f, spring(dampingRatio = 0.86f, stiffness = 310f))
+        } else {
+            expandProgress.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 350f))
             dragOffsetY.snapTo(0f)
+            isDismissing = false
         }
     }
 
-    val backdropAlpha by animateFloatAsState(
-        targetValue = if (visible && !isDismissing) {
-            val dragProgress = (dragOffsetY.value / dismissThresholdPx).coerceIn(0f, 1f)
-            0.80f * (1f - dragProgress * 0.55f)
-        } else {
-            0f
-        },
-        animationSpec = IosSpring,
-        label = "fullPlayerBackdrop"
-    )
-
-    if (visible || backdropAlpha > 0.01f) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = backdropAlpha))
-        )
-    }
-
-    AnimatedVisibility(
-        visibleState = transitionState,
-        enter = slideInVertically(
-            animationSpec = IosSpringOffset,
-            initialOffsetY = { it }
-        ) + fadeIn(tween(220)),
-        exit = if (isDismissing) {
-            ExitTransition.None
-        } else {
-            slideOutVertically(
-                animationSpec = IosSpringOffset,
-                targetOffsetY = { it }
-            ) + fadeOut(tween(180))
-        }
-    ) {
+    if (visible || expandProgress.value > 0.001f) {
         val dragModifier = Modifier.draggable(
             orientation = Orientation.Vertical,
-            enabled = !isDismissing,
+            enabled = (visible || expandProgress.value > 0.05f) && !isDismissing,
             state = rememberDraggableState { delta ->
                 if (isDismissing) return@rememberDraggableState
                 val current = dragOffsetY.value
@@ -1632,10 +1641,7 @@ private fun FullPlayerPresentation(
                     val remaining = (1f - (dragOffsetY.value / targetY).coerceIn(0f, 1f))
                     val durationMs = (remaining * 240f).toInt().coerceIn(80, 240)
                     dragJob = scope.launch {
-                        dragOffsetY.animateTo(
-                            targetValue = targetY,
-                            animationSpec = tween(durationMs, easing = FastOutSlowInEasing)
-                        )
+                        dragOffsetY.animateTo(targetY, tween(durationMs, easing = FastOutSlowInEasing))
                         onDismiss()
                     }
                 } else {
@@ -1644,23 +1650,66 @@ private fun FullPlayerPresentation(
             }
         )
 
-        val cornerDp = ((dragOffsetY.value / dismissThresholdPx).coerceIn(0f, 1f) * 28f).dp
-
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .onSizeChanged { if (it.height > 0) sheetHeightPx = it.height.toFloat() }
-                .graphicsLayer {
-                    val progress = (dragOffsetY.value / dismissThresholdPx).coerceIn(0f, 1f)
-                    translationY = dragOffsetY.value
-                    scaleX = 1f - progress * 0.035f
-                    scaleY = 1f - progress * 0.035f
-                    alpha = 1f - progress * 0.18f
+                .drawWithContent {
+                    if (size.width <= 0f || size.height <= 0f) return@drawWithContent
+                    val p = expandProgress.value.coerceIn(0f, 1f)
+                    val startW = if (miniPlayerBounds.hasBounds && miniPlayerBounds.width > 0f) miniPlayerBounds.width else size.width - defaultCapsuleMargin * 2f
+                    val startH = if (miniPlayerBounds.hasBounds && miniPlayerBounds.height > 0f) miniPlayerBounds.height else defaultCapsuleHeight
+                    val startLeft = if (miniPlayerBounds.hasBounds) miniPlayerBounds.left else defaultCapsuleMargin
+                    val startTop = if (miniPlayerBounds.hasBounds) miniPlayerBounds.top else size.height - startH - defaultCapsuleMargin
+                    val curLeft = lerpF(startLeft, 0f, p)
+                    val curTop = lerpF(startTop, 0f, p) + dragOffsetY.value * p
+                    val curW = lerpF(startW, size.width, p)
+                    val curH = lerpF(startH, size.height, p)
+                    val startCorner = minOf(startW, startH) * 0.5f
+                    val curCorner = lerpF(startCorner, 0f, p).coerceAtLeast(0f)
+                    drawRect(Color.Black.copy(alpha = (0.68f * p).coerceIn(0f, 0.68f)))
+                    morphPath.reset()
+                    morphPath.addRoundRect(
+                        androidx.compose.ui.geometry.RoundRect(
+                            curLeft, curTop, curLeft + curW, curTop + curH,
+                            androidx.compose.ui.geometry.CornerRadius(curCorner, curCorner)
+                        )
+                    )
+                    androidx.compose.ui.graphics.drawscope.clipPath(morphPath) {
+                        drawRect(Color(0xFF0A0A0D).copy(alpha = lerpF(0.86f, 1f, p)))
+                        this@drawWithContent.drawContent()
+                        if (p < 0.96f) {
+                            drawRoundRect(
+                                color = Color.White.copy(alpha = 0.42f * (1f - p)),
+                                topLeft = Offset(curLeft, curTop),
+                                size = Size(curW, curH),
+                                cornerRadius = CornerRadius(curCorner, curCorner),
+                                style = rimStroke
+                            )
+                        }
+                    }
                 }
-                .clip(RoundedCornerShape(topStart = cornerDp, topEnd = cornerDp))
+                .graphicsLayer {
+                    val p = expandProgress.value.coerceIn(0f, 1f)
+                    val progress = (dragOffsetY.value / dismissThresholdPx).coerceIn(0f, 1f)
+                    alpha = if (!visible && p < 0.05f) 0f else 1f - progress * 0.18f
+                }
                 .then(dragModifier)
         ) {
-            content(Modifier)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val p = expandProgress.value.coerceIn(0f, 1f)
+                        alpha = ((p - 0.14f) / 0.52f).coerceIn(0f, 1f)
+                        val s = lerpF(0.92f, 1f, p)
+                        scaleX = s
+                        scaleY = s
+                        translationY = lerpF(with(density) { 28.dp.toPx() }, 0f, p)
+                    }
+            ) {
+                content(Modifier)
+            }
         }
     }
 }
