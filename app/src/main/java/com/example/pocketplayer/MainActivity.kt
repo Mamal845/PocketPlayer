@@ -1282,42 +1282,53 @@ private fun PocketApp(player: Player?) {
 
             val miniTrack = currentTrack.takeUnless { fullPlayerOpen }
             val dockCollapsed = isScrollingDown && miniTrack != null
+            val dockProgress by animateFloatAsState(
+                targetValue = if (dockCollapsed) 1f else 0f,
+                animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+                label = "dockMorphProgress"
+            )
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp * (1f - dockProgress))
             ) {
                 miniTrack?.let { track ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp * dockProgress),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (dockCollapsed) {
-                            val homeInteraction = remember { MutableInteractionSource() }
-                            Box(
-                                modifier = Modifier
-                                    .size(56.dp)
-                                    .liquidClickable(
-                                        interactionSource = homeInteraction,
-                                        shape = CircleShape,
-                                        type = LiquidType.ICON,
-                                        enableHaptic = true,
-                                        onClick = { tab = 0 }
-                                    )
-                                    .glassSurface(shape = CircleShape, active = true, tintColor = Color.White),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Home,
-                                    contentDescription = "Home",
-                                    tint = Color.White.copy(alpha = 0.9f),
-                                    modifier = Modifier.size(24.dp)
+                        val homeInteraction = remember { MutableInteractionSource() }
+                        Box(
+                            modifier = Modifier
+                                .width(56.dp * dockProgress)
+                                .height(56.dp * dockProgress)
+                                .graphicsLayer {
+                                    alpha = dockProgress
+                                    scaleX = dockProgress.coerceAtLeast(0.01f)
+                                    scaleY = dockProgress.coerceAtLeast(0.01f)
+                                }
+                                .clip(CircleShape)
+                                .liquidClickable(
+                                    interactionSource = homeInteraction,
+                                    shape = CircleShape,
+                                    type = LiquidType.ICON,
+                                    enabled = dockProgress > 0.5f,
+                                    enableHaptic = true,
+                                    onClick = { tab = 0 }
                                 )
-                            }
+                                .glassSurface(shape = CircleShape, active = true, tintColor = Color.White),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Home,
+                                contentDescription = "Home",
+                                tint = Color.White.copy(alpha = 0.9f),
+                                modifier = Modifier.size(24.dp)
+                            )
                         }
 
                         val effectiveDuration = durationMs.takeIf { it > 0L } ?: track.durationMs.coerceAtLeast(1L)
@@ -1325,7 +1336,7 @@ private fun PocketApp(player: Player?) {
                             track = track,
                             isPlaying = isPlaying,
                             progress = (positionMs.toFloat() / effectiveDuration.toFloat()).coerceIn(0f, 1f),
-                            compact = dockCollapsed,
+                            compactProgress = dockProgress,
                             modifier = Modifier.weight(1f),
                             onOpen = { fullPlayerOpen = true },
                             onOpenQueue = { queueSheetOpen = true },
@@ -1335,8 +1346,12 @@ private fun PocketApp(player: Player?) {
                     }
                 }
 
-                if (!dockCollapsed) {
-                    LiquidGlassNavBar(selectedTab = tab, onSelectTab = { tab = it })
+                if (dockProgress < 0.999f) {
+                    LiquidGlassNavBar(
+                        selectedTab = tab,
+                        onSelectTab = { tab = it },
+                        visibility = 1f - dockProgress
+                    )
                 }
             }
 
@@ -2744,7 +2759,7 @@ private fun MiniPlayerCard(
     track: AudioTrack,
     isPlaying: Boolean,
     progress: Float,
-    compact: Boolean,
+    compactProgress: Float,
     modifier: Modifier,
     onOpen: () -> Unit,
     onOpenQueue: () -> Unit,
@@ -2752,16 +2767,29 @@ private fun MiniPlayerCard(
     onNext: () -> Unit
 ) {
     val miniInteraction = remember { MutableInteractionSource() }
+    val miniPressed by miniInteraction.collectIsPressedAsState()
+    val miniPressScale by animateFloatAsState(
+        targetValue = if (miniPressed) 0.985f else 1f,
+        animationSpec = spring(dampingRatio = 0.76f, stiffness = 520f),
+        label = "miniPlayerPressScale"
+    )
     val cardShape = CircleShape
     val glassStyle = LocalGlassStyle.current
     val clearTextShadow = rememberClearTextShadow(glassStyle)
     val isLensGlass = glassStyle == GlassStyle.LIQUID || glassStyle == GlassStyle.CLEAR
-    val artworkSize = if (compact) 36.dp else 44.dp
-    val sideButtonSize = if (compact) 30.dp else 34.dp
-    val playButtonSize = if (compact) 34.dp else 38.dp
+    val artworkSize = 36.dp + 8.dp * (1f - compactProgress)
+    val sideButtonSize = 30.dp + 4.dp * (1f - compactProgress)
+    val playButtonSize = 34.dp + 4.dp * (1f - compactProgress)
+    val horizontalPadding = 6.dp + 4.dp * (1f - compactProgress)
+    val rowSpacing = 4.dp + 6.dp * (1f - compactProgress)
+    val controlSpacing = 4.dp + 2.dp * (1f - compactProgress)
 
     Box(
         modifier = modifier
+            .graphicsLayer {
+                scaleX = miniPressScale
+                scaleY = miniPressScale
+            }
             .glassOuterShadow(style = glassStyle, shape = cardShape)
             .liquidClickable(interactionSource = miniInteraction, shape = cardShape, type = LiquidType.CARD, onClick = onOpen)
     ) {
@@ -2782,10 +2810,10 @@ private fun MiniPlayerCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = if (compact) 6.dp else 10.dp)
+                .padding(horizontal = horizontalPadding)
                 .padding(top = 8.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 10.dp)
+            horizontalArrangement = Arrangement.spacedBy(rowSpacing)
         ) {
             TrackArtwork(
                 uri = track.uri,
@@ -2817,7 +2845,7 @@ private fun MiniPlayerCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(controlSpacing), verticalAlignment = Alignment.CenterVertically) {
                 val queueInteraction = remember { MutableInteractionSource() }
                 Box(
                     modifier = Modifier
@@ -2910,7 +2938,8 @@ private fun MiniPlayerCard(
 @Composable
 private fun LiquidGlassNavBar(
     selectedTab: Int,
-    onSelectTab: (Int) -> Unit
+    onSelectTab: (Int) -> Unit,
+    visibility: Float = 1f
 ) {
     val glassStyle = LocalGlassStyle.current
     val clearTextShadow = rememberClearTextShadow(glassStyle)
@@ -2923,7 +2952,14 @@ private fun LiquidGlassNavBar(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(60.dp)
+            .height(60.dp * visibility)
+            .clip(PillShape)
+            .graphicsLayer {
+                alpha = visibility
+                scaleX = 1f - (1f - visibility) * 0.04f
+                scaleY = 1f - (1f - visibility) * 0.04f
+                translationY = 10.dp.toPx() * visibility
+            }
             .glassOuterShadow(style = glassStyle, shape = PillShape)
     ) {
         Box(
@@ -2942,16 +2978,22 @@ private fun LiquidGlassNavBar(
                 .padding(4.dp)
         ) {
             val tabWidth = maxWidth / items.size
-            val pillOffset by animateDpAsState(
+            val pillStart by animateDpAsState(
                 targetValue = tabWidth * selectedTab,
-                animationSpec = IosSpringDp,
-                label = "navPillOffset"
+                animationSpec = spring(dampingRatio = 0.76f, stiffness = 550f),
+                label = "navPillLeadingEdge"
             )
+            val pillEnd by animateDpAsState(
+                targetValue = tabWidth * (selectedTab + 1),
+                animationSpec = spring(dampingRatio = 0.76f, stiffness = 320f),
+                label = "navPillTrailingEdge"
+            )
+            val pillWidth = (pillEnd - pillStart).coerceAtLeast(0.dp)
 
             Box(
                 modifier = Modifier
-                    .offset(x = pillOffset)
-                    .width(tabWidth)
+                    .offset(x = pillStart)
+                    .width(pillWidth)
                     .fillMaxHeight()
                     .clip(PillShape)
                     .background(Color.White.copy(alpha = 0.16f))
@@ -2975,7 +3017,7 @@ private fun LiquidGlassNavBar(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .liquidClickable(interactionSource = navInteraction, shape = PillShape, type = LiquidType.PILL, enableHaptic = true, onClick = { onSelectTab(index) })
+                            .liquidClickable(interactionSource = navInteraction, shape = PillShape, type = LiquidType.PILL, enabled = visibility > 0.5f, enableHaptic = true, onClick = { onSelectTab(index) })
                             .clip(PillShape),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
