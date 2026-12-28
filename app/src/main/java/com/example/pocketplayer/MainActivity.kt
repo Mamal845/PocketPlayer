@@ -2960,6 +2960,7 @@ private fun LiquidGlassNavBar(
     val currentOnSelectTab by rememberUpdatedState(onSelectTab)
     val isInteractive = visibility > 0.5f
     val bubbleExpand = remember { Animatable(0f) }
+    val gestureScope = rememberCoroutineScope()
     var hoveredSlot by remember { mutableIntStateOf(activeSlot) }
     var bubbleCenterPx by remember { mutableFloatStateOf(0f) }
 
@@ -3031,25 +3032,29 @@ private fun LiquidGlassNavBar(
                             while (true) {
                                 val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
                                 x = change.position.x
-                                distance += change.positionChange().getDistance()
+                                distance += (change.position - change.previousPosition).getDistance()
                                 if (!change.pressed) break
                                 if (distance >= viewConfiguration.touchSlop) dragging = true
                                 if (dragging) {
                                     slot = (x / slotWidth).toInt().coerceIn(0, currentNavItems.lastIndex)
                                     hoveredSlot = slot
                                     bubbleCenterPx = x.coerceIn(slotWidth / 2f, size.width - slotWidth / 2f)
-                                    bubbleExpand.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 420f))
+                                    gestureScope.launch {
+                                        bubbleExpand.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 420f))
+                                    }
                                     change.consume()
                                 }
                             }
                             if (!dragging) {
                                 slot = (down.position.x / slotWidth).toInt().coerceIn(0, currentNavItems.lastIndex)
                                 bubbleCenterPx = slotWidth * (slot + 0.5f)
-                                bubbleExpand.snapTo(1f)
+                                gestureScope.launch { bubbleExpand.snapTo(1f) }
                             }
                             hoveredSlot = slot
                             currentOnSelectTab(currentNavItems[slot].tabId)
-                            bubbleExpand.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 380f))
+                            gestureScope.launch {
+                                bubbleExpand.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 380f))
+                            }
                         }
                     }
             ) {
