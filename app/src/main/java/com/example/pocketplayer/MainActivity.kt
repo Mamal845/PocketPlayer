@@ -1288,7 +1288,7 @@ private fun PocketApp(player: Player?) {
             val dockCollapsed = isScrollingDown && miniTrack != null
             val dockMorph by animateFloatAsState(
                 targetValue = if (dockCollapsed) 1f else 0f,
-                animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = 280f),
                 label = "dockMorphProgress"
             )
             val dockProgress = dockMorph.coerceIn(0f, 1f)
@@ -2978,6 +2978,8 @@ private fun LiquidGlassNavBar(
     val gestureScope = rememberCoroutineScope()
     var scrubSlot by remember { mutableStateOf<Float?>(null) }
     var pendingSlot by remember { mutableIntStateOf(-1) }
+    var previousBubbleCenter by remember { mutableFloatStateOf(activeSlot + 0.5f) }
+    var movingRight by remember { mutableStateOf(true) }
     val previewSlot = scrubSlot
         ?: pendingSlot.takeIf { it >= 0 && it != activeSlot }?.plus(0.5f)
     val hoveredSlot = previewSlot?.toInt()?.coerceIn(navItems.indices) ?: activeSlot
@@ -2987,14 +2989,15 @@ private fun LiquidGlassNavBar(
     fun animateBubble(expand: Boolean, tap: Boolean = false) {
         bubbleJob?.cancel()
         bubbleJob = gestureScope.launch {
-            if (tap) bubbleExpand.snapTo(1f)
-            bubbleExpand.animateTo(
-                if (expand) 1f else 0f,
-                spring(
-                    dampingRatio = if (expand) 0.72f else 0.78f,
-                    stiffness = if (expand) 420f else 380f
+            if (tap) {
+                bubbleExpand.animateTo(1f, spring(dampingRatio = 0.84f, stiffness = 340f))
+                bubbleExpand.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 260f))
+            } else {
+                bubbleExpand.animateTo(
+                    if (expand) 1f else 0f,
+                    spring(dampingRatio = 0.84f, stiffness = 300f)
                 )
-            )
+            }
         }
     }
 
@@ -3024,6 +3027,14 @@ private fun LiquidGlassNavBar(
                 .fillMaxSize()
                 .padding(4.dp)
         ) {
+            val targetCenter = previewSlot?.coerceIn(0.5f, navItems.size - 0.5f)
+                ?: (activeSlot + 0.5f)
+            LaunchedEffect(targetCenter) {
+                movingRight = targetCenter >= previousBubbleCenter
+                previousBubbleCenter = targetCenter
+            }
+            val bubbleCenter = targetCenter
+            val isScrubbing = scrubSlot != null
             val tabWidth = maxWidth / navItems.size
             LaunchedEffect(activeSlot, tabWidth, isInteractive) {
                 if (!isInteractive) {
@@ -3035,31 +3046,49 @@ private fun LiquidGlassNavBar(
                     pendingSlot = -1
                 }
             }
+            val startStiffness = when {
+                isScrubbing -> 400f
+                movingRight -> 210f
+                else -> 320f
+            }
+            val endStiffness = when {
+                isScrubbing -> 400f
+                movingRight -> 320f
+                else -> 210f
+            }
+            val edgeDamping = if (isScrubbing) 0.86f else 0.84f
             val pillStart by animateDpAsState(
                 targetValue = tabWidth * (bubbleCenter - 0.5f),
-                animationSpec = spring(dampingRatio = 0.76f, stiffness = 550f),
+                animationSpec = spring(dampingRatio = edgeDamping, stiffness = startStiffness),
                 label = "navPillLeadingEdge"
             )
             val pillEnd by animateDpAsState(
                 targetValue = tabWidth * (bubbleCenter + 0.5f),
-                animationSpec = spring(dampingRatio = 0.76f, stiffness = 320f),
+                animationSpec = spring(dampingRatio = edgeDamping, stiffness = endStiffness),
                 label = "navPillTrailingEdge"
             )
             val pillWidth = (pillEnd - pillStart).coerceAtLeast(0.dp)
 
-            Box(
-                modifier = Modifier
-                    .offset(x = pillStart)
-                    .width(pillWidth)
-                    .fillMaxHeight()
-                    .clip(PillShape)
-                    .background(Color.White.copy(alpha = 0.16f))
-                    .border(
-                        width = 0.75.dp,
-                        color = Color.White.copy(alpha = 0.32f),
-                        shape = PillShape
+                    Box(
+                        modifier = Modifier
+                            .offset(x = pillStart)
+                            .width(pillWidth)
+                            .fillMaxHeight()
+                            .graphicsLayer {
+                                val visibilityProgress = visibility.coerceIn(0f, 1f)
+                                alpha = visibilityProgress
+                                val scale = 0.96f + 0.04f * visibilityProgress
+                                scaleX = scale * (1f + 0.035f * bubbleExpand.value)
+                                scaleY = scale * (1f + 0.05f * bubbleExpand.value)
+                            }
+                            .clip(PillShape)
+                            .background(Color.White.copy(alpha = 0.16f))
+                            .border(
+                                width = 0.75.dp,
+                                color = Color.White.copy(alpha = 0.32f),
+                                shape = PillShape
+                            )
                     )
-            )
 
             Row(
                 modifier = Modifier
@@ -3123,7 +3152,7 @@ private fun LiquidGlassNavBar(
                                     pendingSlot = slot
                                     scrubSlot = null
                                     currentOnSelectTab(targetTab)
-                                    animateBubble(expand = false)
+                                    if (dragging) animateBubble(expand = false)
                                 }
                             }
                         }
