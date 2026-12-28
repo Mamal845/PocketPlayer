@@ -1299,45 +1299,52 @@ private fun PocketApp(player: Player?) {
             }
 
             val selectTab: (Int) -> Unit = { tab = it }
-            val miniTrack = currentTrack.takeUnless { fullPlayerOpen }
-            val dockCollapsed = isScrollingDown && miniTrack != null
+            val hasTrack = currentTrack != null
+            val miniTrack = currentTrack
+            val dockCollapsed = isScrollingDown && hasTrack
             val dockMorph by animateFloatAsState(
                 targetValue = if (dockCollapsed) 1f else 0f,
-                animationSpec = spring(dampingRatio = 0.86f, stiffness = 280f),
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = 260f),
                 label = "dockMorphProgress"
             )
             val dockProgress = dockMorph.coerceIn(0f, 1f)
+            val density = LocalDensity.current
+            val miniSlideProgress = ((dockProgress - 0.25f) / 0.75f).coerceIn(0f, 1f)
+            val navBarProgress = (dockProgress / 0.40f).coerceIn(0f, 1f)
+            val navBarAlpha = (1f - navBarProgress).coerceIn(0f, 1f)
+            val navBarScale = 1f - 0.05f * navBarProgress
+            val navBarTranslateY = with(density) { 12.dp.toPx() } * navBarProgress
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp * (1f - dockProgress))
+                verticalArrangement = Arrangement.spacedBy(10.dp * (1f - miniSlideProgress))
             ) {
                 miniTrack?.let { track ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp * dockProgress),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp * miniSlideProgress),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         val homeInteraction = remember { MutableInteractionSource() }
                         val homeGlassStyle = LocalGlassStyle.current
                         Box(
                             modifier = Modifier
-                                .width(56.dp * dockProgress)
-                                .height(56.dp * dockProgress)
+                                .width(56.dp * miniSlideProgress)
+                                .height(56.dp * miniSlideProgress)
                                 .graphicsLayer {
-                                    alpha = dockProgress
-                                    scaleX = dockProgress.coerceAtLeast(0.01f)
-                                    scaleY = dockProgress.coerceAtLeast(0.01f)
+                                    alpha = miniSlideProgress
+                                    scaleX = miniSlideProgress.coerceAtLeast(0.01f)
+                                    scaleY = miniSlideProgress.coerceAtLeast(0.01f)
                                 }
                                 .glassOuterShadow(style = homeGlassStyle, shape = CircleShape)
                                 .liquidClickable(
                                     interactionSource = homeInteraction,
                                     shape = CircleShape,
                                     type = LiquidType.ICON,
-                                    enabled = dockProgress > 0.5f,
+                                    enabled = miniSlideProgress > 0.5f,
                                     enableHaptic = true,
                                     onClick = { selectTab(HomeTabId) }
                                 ),
@@ -1371,18 +1378,24 @@ private fun PocketApp(player: Player?) {
                             compactProgress = dockProgress,
                             modifier = Modifier.weight(1f)
                                 .onGloballyPositioned { coords ->
-                                    if (!fullPlayerOpen && coords.size.width > 0 && coords.size.height > 0) {
+                                    if (coords.size.width > 0 && coords.size.height > 0) {
                                         val position = coords.positionInRoot()
                                         miniPlayerBounds.left = position.x - miniPlayerBounds.rootX
                                         miniPlayerBounds.top = position.y - miniPlayerBounds.rootY
                                         miniPlayerBounds.width = coords.size.width.toFloat()
                                         miniPlayerBounds.height = coords.size.height.toFloat()
-                                        miniPlayerBounds.hasBounds = true
+                                        if (!fullPlayerOpen) miniPlayerBounds.hasBounds = true
                                     }
                                 }
                                 .graphicsLayer {
-                                    alpha = (1f - (playerExpand.value / 0.25f)).coerceIn(0f, 1f)
+                                    val p = playerExpand.value.coerceIn(0f, 1f)
+                                    val miniAlpha = (1f - ((p - 0.12f) / 0.18f)).coerceIn(0f, 1f)
+                                    val miniScale = 1f - 0.04f * (p / 0.30f).coerceIn(0f, 1f)
+                                    alpha = if (fullPlayerOpen) miniAlpha else 1f
+                                    scaleX = miniScale
+                                    scaleY = miniScale
                                 },
+                            enabled = !fullPlayerOpen,
                             onOpen = { fullPlayerOpen = true },
                             onOpenQueue = { queueSheetOpen = true },
                             onTogglePlay = ::togglePlayPause,
@@ -1391,11 +1404,21 @@ private fun PocketApp(player: Player?) {
                     }
                 }
 
-                if (dockProgress < 0.999f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer {
+                            alpha = navBarAlpha
+                            scaleX = navBarScale
+                            scaleY = navBarScale
+                            translationY = navBarTranslateY
+                        }
+                        .height(56.dp * (1f - miniSlideProgress))
+                ) {
                     LiquidGlassNavBar(
                         selectedTab = tab,
-                        onSelectTab = selectTab,
-                        visibility = 1f - dockProgress
+                        onSelectTab = { if (navBarAlpha > 0.5f) selectTab(it) },
+                        visibility = navBarAlpha
                     )
                 }
             }
@@ -1579,6 +1602,10 @@ private class MiniPlayerBoundsHolder {
     var top: Float = 0f
     var width: Float = 0f
     var height: Float = 0f
+    var startLeft: Float = 0f
+    var startTop: Float = 0f
+    var startWidth: Float = 0f
+    var startHeight: Float = 0f
     var hasBounds: Boolean = false
 }
 
@@ -1610,9 +1637,9 @@ private fun FullPlayerPresentation(
         if (visible) {
             isDismissing = false
             dragOffsetY.snapTo(0f)
-            expandProgress.animateTo(1f, spring(dampingRatio = 0.86f, stiffness = 310f))
+            expandProgress.animateTo(1f, spring(dampingRatio = 0.88f, stiffness = 225f))
         } else {
-            expandProgress.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 350f))
+            expandProgress.animateTo(0f, spring(dampingRatio = 0.90f, stiffness = 240f))
             dragOffsetY.snapTo(0f)
             isDismissing = false
         }
@@ -1667,7 +1694,14 @@ private fun FullPlayerPresentation(
                     val curH = lerpF(startH, size.height, p)
                     val startCorner = minOf(startW, startH) * 0.5f
                     val curCorner = lerpF(startCorner, 0f, p).coerceAtLeast(0f)
-                    drawRect(Color.Black.copy(alpha = (0.68f * p).coerceIn(0f, 0.68f)))
+                    val scrimT = ((p - 0.15f) / 0.85f).coerceIn(0f, 1f)
+                    val scrimAlpha = (0.68f * scrimT * scrimT).coerceIn(0f, 0.68f)
+                    if (scrimAlpha > 0f) drawRect(Color.Black.copy(alpha = scrimAlpha))
+                    val shellAlpha = (p / 0.20f).coerceIn(0f, 1f)
+                    if (shellAlpha <= 0.001f) {
+                        this@drawWithContent.drawContent()
+                        return@drawWithContent
+                    }
                     morphPath.reset()
                     morphPath.addRoundRect(
                         androidx.compose.ui.geometry.RoundRect(
@@ -1676,11 +1710,11 @@ private fun FullPlayerPresentation(
                         )
                     )
                     clipPath(morphPath) {
-                        drawRect(Color(0xFF0A0A0D).copy(alpha = lerpF(0.86f, 1f, p)))
+                        drawRect(Color(0xFF0A0A0D).copy(alpha = shellAlpha.coerceIn(0f, 1f)))
                         this@drawWithContent.drawContent()
                         if (p < 0.96f) {
                             drawRoundRect(
-                                color = Color.White.copy(alpha = 0.42f * (1f - p)),
+                                color = Color.White.copy(alpha = (0.42f * shellAlpha * (1f - p)).coerceIn(0f, 1f)),
                                 topLeft = Offset(curLeft, curTop),
                                 size = Size(curW, curH),
                                 cornerRadius = CornerRadius(curCorner, curCorner),
@@ -1701,11 +1735,13 @@ private fun FullPlayerPresentation(
                     .fillMaxSize()
                     .graphicsLayer {
                         val p = expandProgress.value.coerceIn(0f, 1f)
-                        alpha = ((p - 0.14f) / 0.52f).coerceIn(0f, 1f)
-                        val s = lerpF(0.92f, 1f, p)
-                        scaleX = s
-                        scaleY = s
-                        translationY = lerpF(with(density) { 28.dp.toPx() }, 0f, p)
+                        alpha = ((p - 0.14f) / 0.30f).coerceIn(0f, 1f)
+                        val easeOut = 1f - (1f - p) * (1f - p)
+                        val contentScale = lerpF(0.88f, 1f, easeOut)
+                        scaleX = contentScale
+                        scaleY = contentScale
+                        translationY = lerpF(with(density) { 24.dp.toPx() }, 0f, easeOut)
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
                     }
             ) {
                 content(Modifier)
@@ -2827,6 +2863,7 @@ private fun MiniPlayerCard(
     progress: Float,
     compactProgress: Float,
     modifier: Modifier,
+    enabled: Boolean = true,
     onOpen: () -> Unit,
     onOpenQueue: () -> Unit,
     onTogglePlay: () -> Unit,
@@ -2857,7 +2894,7 @@ private fun MiniPlayerCard(
                 scaleY = miniPressScale
             }
             .glassOuterShadow(style = glassStyle, shape = cardShape)
-            .liquidClickable(interactionSource = miniInteraction, shape = cardShape, type = LiquidType.CARD, onClick = onOpen)
+            .liquidClickable(interactionSource = miniInteraction, shape = cardShape, type = LiquidType.CARD, enabled = enabled, onClick = onOpen)
     ) {
         Box(
             modifier = Modifier
