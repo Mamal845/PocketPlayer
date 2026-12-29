@@ -23,6 +23,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -47,7 +48,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
@@ -197,9 +197,11 @@ import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.cancellation.CancellationException
 import java.util.Locale
 
 @Immutable
@@ -4164,7 +4166,15 @@ private fun QueueSheetOverlay(
                     val handleRects = remember { mutableMapOf<Long, Rect>() }
                     val origin = remember { mutableStateOf(Offset.Zero) }
                     val haptics = LocalHapticFeedback.current
-                    val edge = with(LocalDensity.current) { 48.dp.toPx() }
+                    var activeSwipeUid by remember { mutableStateOf<Long?>(null) }
+                    val queueRef by rememberUpdatedState(queue)
+                    val currentQueueIndexRef by rememberUpdatedState(currentQueueIndex)
+
+                    LaunchedEffect(visible, draggingUid) {
+                        if (!visible || draggingUid != null) {
+                            activeSwipeUid = null
+                        }
+                    }
 
                     fun swapSlot() {
                         val uid = draggingUid ?: return
@@ -4183,20 +4193,48 @@ private fun QueueSheetOverlay(
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     }
                     val swap by rememberUpdatedState(::swapSlot)
-                    LaunchedEffect(draggingUid, edge) {
+                    val density = LocalDensity.current
+                    val edgePx = with(density) { 56.dp.toPx() }
+                    val maxScrollSpeedPxPerSec = with(density) { 360.dp.toPx() }
+
+                    LaunchedEffect(draggingUid) {
                         if (draggingUid == null) return@LaunchedEffect
+                        var lastFrameNanos = 0L
+                        var smoothedVelocityPxPerSec = 0f
                         while (draggingUid != null) {
-                            withFrameNanos { }
+                            val frameNanos = withFrameNanos { it }
+                            if (lastFrameNanos == 0L) {
+                                lastFrameNanos = frameNanos
+                                continue
+                            }
+                            val dtSec = ((frameNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0f, 0.032f)
+                            lastFrameNanos = frameNanos
+
                             val layout = listState.layoutInfo
-                            val y = pointerYInListPx
-                            val bottom = layout.viewportEndOffset.toFloat()
-                            val speed = when {
-                                y < edge -> (y - edge) / edge
-                                y > bottom - edge -> (y - bottom + edge) / edge
+                            val viewTop = 0f
+                            val viewBottom = layout.viewportSize.height.toFloat()
+                            val clampedY = pointerYInListPx.coerceIn(viewTop, viewBottom)
+
+                            val topRatio = ((viewTop + edgePx - clampedY) / edgePx).coerceIn(0f, 1f)
+                            val bottomRatio = ((clampedY - (viewBottom - edgePx)) / edgePx).coerceIn(0f, 1f)
+
+                            val targetVelocityPxPerSec = when {
+                                topRatio > 0f && listState.canScrollBackward ->
+                                    -(topRatio * topRatio) * maxScrollSpeedPxPerSec
+                                bottomRatio > 0f && listState.canScrollForward ->
+                                    (bottomRatio * bottomRatio) * maxScrollSpeedPxPerSec
                                 else -> 0f
                             }
-                            if (speed != 0f) listState.scrollBy(speed.coerceIn(-1f, 1f) * edge / 10f)
-                            swap()
+
+                            val blend = (dtSec * 14f).coerceIn(0f, 1f)
+                            smoothedVelocityPxPerSec += (targetVelocityPxPerSec - smoothedVelocityPxPerSec) * blend
+
+                            if (kotlin.math.abs(smoothedVelocityPxPerSec) > 1f && targetVelocityPxPerSec != 0f) {
+                                val scrolled = listState.scrollBy(smoothedVelocityPxPerSec * dtSec)
+                                if (scrolled != 0f) swap()
+                            } else if (targetVelocityPxPerSec == 0f) {
+                                smoothedVelocityPxPerSec = 0f
+                            }
                         }
                     }
 
@@ -4256,11 +4294,56 @@ private fun QueueSheetOverlay(
                                 val synced = tracks.firstOrNull { it.id == entry.track.id } ?: entry.track
                                 DisposableEffect(entry.uid) { onDispose { handleRects.remove(entry.uid) } }
                                 val isBeingDragged = draggingUid == entry.uid
-                                val offsetX = remember { Animatable(0f) }
+                                val isBeingDraggedRef by rememberUpdatedState(isBeingDragged)
+                                val draggingUidRef by rememberUpdatedState(draggingUid)
+                                val offsetX = remember(entry.uid) { Animatable(0f) }
                                 val scope = rememberCoroutineScope()
-                                val thresholdPx = with(LocalDensity.current) { 110.dp.toPx() }
+                                val itemDensity = LocalDensity.current
+                                val thresholdPx = with(itemDensity) { 110.dp.toPx() }
+                                val flickVelocityPxPerSec = with(itemDensity) { 650.dp.toPx() }
                                 val swipeDirection by remember(thresholdPx) {
                                     derivedStateOf { if (kotlin.math.abs(offsetX.value) <= 1f) 0 else offsetX.value.compareTo(0f) }
+                                }
+                                val swipeAnimJob = remember(entry.uid) { mutableStateOf<Job?>(null) }
+                                var isRemoving by remember(entry.uid) { mutableStateOf(false) }
+                                val rowPosInContainer = remember(entry.uid) { mutableStateOf(Offset.Zero) }
+                                val actualIndexRef by rememberUpdatedState(actualIndex)
+                                val onRemoveItemRef by rememberUpdatedState(onRemoveItem)
+                                val dragScale by animateFloatAsState(
+                                    targetValue = if (isBeingDragged) 1.02f else 1f,
+                                    animationSpec = spring(dampingRatio = 0.80f, stiffness = 450f),
+                                    label = "queueItemDragScale"
+                                )
+                                val dragHighlightAlpha by animateFloatAsState(
+                                    targetValue = if (isBeingDragged) 1f else 0f,
+                                    animationSpec = spring(dampingRatio = 0.80f, stiffness = 450f),
+                                    label = "queueItemDragHighlight"
+                                )
+
+                                fun cancelSwipeAnim() {
+                                    swipeAnimJob.value?.cancel()
+                                    swipeAnimJob.value = null
+                                }
+
+                                fun swipeTo(value: Float, spec: AnimationSpec<Float>) {
+                                    cancelSwipeAnim()
+                                    swipeAnimJob.value = scope.launch {
+                                        offsetX.animateTo(value, spec)
+                                    }
+                                }
+
+                                // Reset swipe when sheet closes, drag starts, list scrolls, or index shifts without active swipe
+                                LaunchedEffect(visible, draggingUid, actualIndex, listState.isScrollInProgress) {
+                                    if (!visible) {
+                                        cancelSwipeAnim()
+                                        isRemoving = false
+                                        offsetX.snapTo(0f)
+                                    } else if (
+                                        (draggingUid != null || listState.isScrollInProgress || (activeSwipeUid != entry.uid && !isRemoving)) &&
+                                        kotlin.math.abs(offsetX.value) > 0.5f
+                                    ) {
+                                        swipeTo(0f, spring(dampingRatio = 0.82f, stiffness = 420f))
+                                    }
                                 }
 
                                 Box(
@@ -4311,44 +4394,130 @@ private fun QueueSheetOverlay(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .offset { IntOffset(offsetX.value.toInt(), 0) }
+                                            .onGloballyPositioned { coords ->
+                                                rowPosInContainer.value = coords.positionInRoot() - origin.value
+                                            }
                                             .pointerInput(entry.uid) {
-                                                detectHorizontalDragGestures(
-                                                    onHorizontalDrag = { change, dragAmount ->
-                                                        change.consume()
-                                                        scope.launch {
-                                                            offsetX.snapTo(offsetX.value + dragAmount)
-                                                        }
-                                                    },
-                                                    onDragEnd = {
-                                                        scope.launch {
-                                                            if (kotlin.math.abs(offsetX.value) > thresholdPx) {
-                                                                val targetOffset = if (offsetX.value > 0f) 1000f else -1000f
-                                                                offsetX.animateTo(targetOffset, tween(180))
-                                                                onRemoveItem(actualIndex)
-                                                            } else {
-                                                                offsetX.animateTo(0f, IosSpring)
+                                                awaitEachGesture {
+                                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                                    if (isBeingDraggedRef || draggingUidRef != null || isRemoving) return@awaitEachGesture
+                                                    val downInContainer = rowPosInContainer.value + down.position
+                                                    if (handleRects[entry.uid]?.contains(downInContainer) == true) return@awaitEachGesture
+                                                    val slop = viewConfiguration.touchSlop
+                                                    val tracker = VelocityTracker()
+                                                    tracker.addPosition(down.uptimeMillis, down.position)
+                                                    var totalDx = 0f
+                                                    var totalDy = 0f
+                                                    var dragStarted = false
+                                                    var completedNormally = false
+                                                    try {
+                                                        while (true) {
+                                                            val event = awaitPointerEvent()
+                                                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                            if (change.isConsumed || draggingUidRef != null) break
+                                                            val step = change.position - change.previousPosition
+                                                            if (!dragStarted) {
+                                                                totalDx += step.x
+                                                                totalDy += step.y
+                                                                if (kotlin.math.abs(totalDx) > slop && kotlin.math.abs(totalDx) > kotlin.math.abs(totalDy) * 1.2f) {
+                                                                    if (activeSwipeUid != null && activeSwipeUid != entry.uid) break
+                                                                    activeSwipeUid = entry.uid
+                                                                    dragStarted = true
+                                                                    cancelSwipeAnim()
+                                                                    change.consume()
+                                                                } else if (kotlin.math.abs(totalDy) > slop) {
+                                                                    break
+                                                                }
+                                                            }
+                                                            if (dragStarted) {
+                                                                change.consume()
+                                                                tracker.addPosition(change.uptimeMillis, change.position)
+                                                                val rawDx = change.position.x - down.position.x
+                                                                val absRaw = kotlin.math.abs(rawDx)
+                                                                val dampedDx = if (absRaw <= thresholdPx) {
+                                                                    rawDx
+                                                                } else {
+                                                                    kotlin.math.sign(rawDx) * (thresholdPx + (absRaw - thresholdPx) * 0.35f)
+                                                                        .coerceAtMost(thresholdPx * 1.85f)
+                                                                }
+                                                                cancelSwipeAnim()
+                                                                swipeAnimJob.value = scope.launch {
+                                                                    offsetX.snapTo(dampedDx)
+                                                                }
+                                                            }
+                                                            if (!change.pressed) {
+                                                                completedNormally = true
+                                                                break
                                                             }
                                                         }
-                                                    },
-                                                    onDragCancel = {
-                                                        scope.launch {
-                                                            offsetX.animateTo(0f, IosSpring)
+                                                    } catch (e: CancellationException) {
+                                                        completedNormally = false
+                                                        throw e
+                                                    } finally {
+                                                        if (dragStarted && activeSwipeUid == entry.uid) {
+                                                            activeSwipeUid = null
+                                                        }
+                                                        if (dragStarted) {
+                                                            val vx = if (completedNormally) tracker.calculateVelocity().x else 0f
+                                                            val curX = offsetX.value
+                                                            val passedThreshold = kotlin.math.abs(curX) > thresholdPx
+                                                            val fastFlick = kotlin.math.abs(vx) > flickVelocityPxPerSec &&
+                                                                kotlin.math.sign(vx) == kotlin.math.sign(curX) &&
+                                                                kotlin.math.abs(curX) > thresholdPx * 0.35f
+                                                            if (completedNormally && (passedThreshold || fastFlick)) {
+                                                                isRemoving = true
+                                                                val removeOutPx = kotlin.math.max(size.width.toFloat(), 1000f)
+                                                                val targetOffset = if (curX >= 0f) removeOutPx else -removeOutPx
+                                                                cancelSwipeAnim()
+                                                                swipeAnimJob.value = scope.launch {
+                                                                    offsetX.animateTo(targetOffset, tween(180, easing = FastOutSlowInEasing))
+                                                                    val idx = actualIndexRef
+                                                                    val curIdx = currentQueueIndexRef
+                                                                    val valid = idx != curIdx &&
+                                                                        idx in queueRef.value.indices &&
+                                                                        queueRef.value[idx].uid == entry.uid
+                                                                    if (valid) {
+                                                                        onRemoveItemRef(idx)
+                                                                        delay(120)
+                                                                    }
+                                                                    val stillExists = queueRef.value.any { it.uid == entry.uid }
+                                                                    if (!valid || stillExists) {
+                                                                        isRemoving = false
+                                                                        offsetX.animateTo(0f, spring(dampingRatio = 0.80f, stiffness = 420f))
+                                                                    }
+                                                                }
+                                                            } else {
+                                                                cancelSwipeAnim()
+                                                                swipeAnimJob.value = scope.launch {
+                                                                    withContext(NonCancellable) {
+                                                                        offsetX.animateTo(0f, spring(dampingRatio = 0.80f, stiffness = 420f))
+                                                                    }
+                                                                }
+                                                            }
                                                         }
                                                     }
-                                                )
+                                                }
                                             }
                                             .graphicsLayer {
                                                 val info = if (isBeingDragged) listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == entry.uid } else null
+                                                val swipeProgress = (kotlin.math.abs(offsetX.value) / thresholdPx).coerceIn(0f, 1f)
+                                                val swipeScale = 1f - 0.015f * swipeProgress
+                                                translationX = offsetX.value
                                                 translationY = if (isBeingDragged && info != null) {
                                                     (pointerYInListPx - grabOffsetInItemPx) - info.offset.toFloat()
                                                 } else 0f
-                                                scaleX = if (isBeingDragged) 1.02f else 1f
-                                                scaleY = if (isBeingDragged) 1.02f else 1f
+                                                scaleX = dragScale * swipeScale
+                                                scaleY = dragScale * swipeScale
+                                                alpha = (1f - 0.25f * swipeProgress).coerceIn(0.75f, 1f)
                                                 shadowElevation = if (isBeingDragged) 12.dp.toPx() else 0f
                                             }
                                             .liquidClickable(interactionSource = queueRowInteraction, shape = RoundedCornerShape(16.dp), type = LiquidType.ROW, onClick = { onSelectIndex(actualIndex) })
                                             .liquidGlassRow(CircleShape, isBeingDragged)
+                                            .border(
+                                                width = 1.dp,
+                                                color = Color.White.copy(alpha = dragHighlightAlpha * 0.28f),
+                                                shape = CircleShape
+                                            )
                                             .padding(start = 10.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
