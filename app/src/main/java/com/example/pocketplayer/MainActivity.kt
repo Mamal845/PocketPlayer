@@ -48,7 +48,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
@@ -134,6 +134,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -143,6 +144,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
@@ -159,6 +161,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.animation.core.animate
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
@@ -469,6 +472,7 @@ private fun PocketApp(player: Player?) {
 
     var tracks by remember { mutableStateOf(emptyList<AudioTrack>()) }
     var queue by remember { mutableStateOf(emptyList<QueueEntry>()) }
+    var queueDragging by remember { mutableStateOf(false) }
     var currentQueueIndex by remember { mutableIntStateOf(-1) }
     var pinnedRepeatOneIndex by remember { mutableIntStateOf(-1) }
     var nextQueueUid by remember { mutableLongStateOf(1L) }
@@ -557,6 +561,7 @@ private fun PocketApp(player: Player?) {
     }
 
     fun syncQueueFromPlayer() {
+        if (queueDragging) return
         val activePlayer = player ?: return
         val count = activePlayer.mediaItemCount
         if (count <= 0) {
@@ -722,13 +727,22 @@ private fun PocketApp(player: Player?) {
         syncQueueFromPlayer()
     }
 
-    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
-        val activePlayer = player ?: return
-        val count = activePlayer.mediaItemCount
-        if (fromIndex !in 0 until count || toIndex !in 0 until count || fromIndex == toIndex) return
-        activePlayer.moveMediaItem(fromIndex, toIndex)
-        syncQueueFromPlayer()
-        pinnedRepeatOneIndex = currentQueueIndex
+    fun finishQueueDrag(fromPlayerIdx: Int, toPlayerIdx: Int) {
+        try {
+            val active = player ?: return
+            val current = active.currentMediaItemIndex
+            val upcoming = (current + 1) until active.mediaItemCount
+            if (active.shuffleModeEnabled || current != currentQueueIndex || current !in queue.indices ||
+                fromPlayerIdx !in upcoming || toPlayerIdx !in upcoming || fromPlayerIdx == toPlayerIdx ||
+                queue.size != active.mediaItemCount || queue.indices.any {
+                    active.getMediaItemAt(it).mediaId != "${queue[it].track.id}:${queue[it].uid}"
+                }
+            ) return
+            active.moveMediaItem(fromPlayerIdx, toPlayerIdx)
+        } finally {
+            queueDragging = false
+            syncQueueFromPlayer()
+        }
     }
 
     fun removeQueueItem(index: Int) {
@@ -1337,9 +1351,11 @@ private fun PocketApp(player: Player?) {
                 currentQueueIndex = currentQueueIndex,
                 isPlaying = isPlaying,
                 tracks = tracks,
+                shuffleEnabled = shuffleEnabled,
                 onClose = { queueSheetOpen = false },
                 onSelectIndex = ::jumpToQueueIndex,
-                onMoveItem = ::moveQueueItem,
+                onDragStart = { queueDragging = true },
+                onDragFinish = ::finishQueueDrag,
                 onRemoveItem = ::removeQueueItem,
                 onClearUpNext = ::clearUpNext
             )
@@ -3916,9 +3932,11 @@ private fun QueueSheetOverlay(
     currentQueueIndex: Int,
     isPlaying: Boolean,
     tracks: List<AudioTrack>,
+    shuffleEnabled: Boolean,
     onClose: () -> Unit,
     onSelectIndex: (Int) -> Unit,
-    onMoveItem: (Int, Int) -> Unit,
+    onDragStart: () -> Unit,
+    onDragFinish: (Int, Int) -> Unit,
     onRemoveItem: (Int) -> Unit,
     onClearUpNext: () -> Unit
 ) {
@@ -4113,7 +4131,7 @@ private fun QueueSheetOverlay(
                 }
 
                 Text(
-                    text = "Up Next (${upNextIndexed.size})",
+                    text = if (shuffleEnabled) "Up Next (${upNextIndexed.size}) · Matikan shuffle untuk atur urutan" else "Up Next (${upNextIndexed.size})",
                     color = Color.White.copy(alpha = 0.85f),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold
@@ -4135,203 +4153,244 @@ private fun QueueSheetOverlay(
                         )
                     }
                 } else {
-                    var draggedItemIndex by remember { mutableStateOf<Int?>(null) }
-                    var dragStartIndex by remember { mutableStateOf<Int?>(null) }
-                    var dragOffsetY by remember { mutableFloatStateOf(0f) }
-                    val itemHeightPx = with(LocalDensity.current) { 62.dp.toPx() }
-                    val currentUpNextIndexed by rememberUpdatedState(upNextIndexed)
+                    var preview by remember { mutableStateOf<List<Pair<Int, QueueEntry>>?>(null) }
+                    val latest by rememberUpdatedState(upNextIndexed)
+                    val startDrag by rememberUpdatedState(onDragStart)
+                    val finishDrag by rememberUpdatedState(onDragFinish)
+                    var draggingUid by remember { mutableStateOf<Long?>(null) }
+                    var pointerYInListPx by remember { mutableFloatStateOf(0f) }
+                    var grabOffsetInItemPx by remember { mutableFloatStateOf(0f) }
                     val listState = rememberLazyListState()
+                    val handleRects = remember { mutableMapOf<Long, Rect>() }
+                    val origin = remember { mutableStateOf(Offset.Zero) }
+                    val haptics = LocalHapticFeedback.current
+                    val edge = with(LocalDensity.current) { 48.dp.toPx() }
 
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxWidth(),
-                        userScrollEnabled = draggedItemIndex == null,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(bottom = 12.dp)
-                    ) {
-                        itemsIndexed(
-                            items = upNextIndexed,
-                            key = { _, (_, entry) -> entry.uid }
-                        ) { listIndex, (actualIndex, entry) ->
-                            val synced = tracks.firstOrNull { it.id == entry.track.id } ?: entry.track
-                            val isBeingDragged = draggedItemIndex == listIndex
-                            val offsetX = remember { Animatable(0f) }
-                            val scope = rememberCoroutineScope()
-                            val thresholdPx = with(LocalDensity.current) { 110.dp.toPx() }
-                            val swipeDirection by remember(thresholdPx) {
-                                derivedStateOf { if (kotlin.math.abs(offsetX.value) <= 1f) 0 else offsetX.value.compareTo(0f) }
+                    fun swapSlot() {
+                        val uid = draggingUid ?: return
+                        val rows = preview ?: return
+                        val visibleItems = listState.layoutInfo.visibleItemsInfo
+                        val item = visibleItems.firstOrNull { it.key == uid } ?: return
+                        val i = item.index
+                        if (rows.getOrNull(i)?.second?.uid != uid) return
+                        val center = pointerYInListPx - grabOffsetInItemPx + item.size / 2f
+                        val neighbor = visibleItems.firstOrNull {
+                            (it.index == i + 1 && center > it.offset + it.size / 2f) ||
+                                (it.index == i - 1 && center < it.offset + it.size / 2f)
+                        } ?: return
+                        if (rows.getOrNull(neighbor.index)?.second?.uid != neighbor.key) return
+                        preview = rows.toMutableList().apply { add(neighbor.index, removeAt(i)) }
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    val swap by rememberUpdatedState(::swapSlot)
+                    LaunchedEffect(draggingUid, edge) {
+                        if (draggingUid == null) return@LaunchedEffect
+                        while (draggingUid != null) {
+                            withFrameNanos { }
+                            val layout = listState.layoutInfo
+                            val y = pointerYInListPx
+                            val bottom = layout.viewportEndOffset.toFloat()
+                            val speed = when {
+                                y < edge -> (y - edge) / edge
+                                y > bottom - edge -> (y - bottom + edge) / edge
+                                else -> 0f
                             }
+                            if (speed != 0f) listState.scrollBy(speed.coerceIn(-1f, 1f) * edge / 10f)
+                            swap()
+                        }
+                    }
 
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .animateItem()
-                                    .zIndex(if (isBeingDragged || swipeDirection != 0) 2f else 1f)
-                            ) {
-                                if (swipeDirection != 0) {
-                                    Box(
-                                        modifier = Modifier
-                                            .matchParentSize()
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .background(Color.Transparent)
-                                            .padding(horizontal = 16.dp),
-                                        contentAlignment = if (swipeDirection > 0) Alignment.CenterStart else Alignment.CenterEnd
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .graphicsLayer {
-                                                    val swipeProgress = (kotlin.math.abs(offsetX.value) / thresholdPx).coerceIn(0f, 1f)
-                                                    scaleX = 0.7f + 0.3f * swipeProgress
-                                                    scaleY = (0.7f + 0.3f * swipeProgress).coerceIn(0.7f, 1f)
-                                                    alpha = swipeProgress.coerceIn(0f, 1f)
-                                                }
-                                                .liquidGlassRow(CircleShape, true)
-                                                .padding(horizontal = 14.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.DeleteOutline,
-                                                contentDescription = "Remove",
-                                                tint = Color.White,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Text(
-                                                text = "Remove",
-                                                color = Color.White,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
+                    Box(Modifier.fillMaxWidth()
+                        .onGloballyPositioned { origin.value = it.positionInRoot() }
+                        .pointerInput(visible, shuffleEnabled) {
+                            if (!visible || shuffleEnabled) return@pointerInput
+                            awaitEachGesture {
+                                val pass = PointerEventPass.Initial
+                                val down = awaitFirstDown(pass = pass)
+                                val item = listState.layoutInfo.visibleItemsInfo.firstOrNull {
+                                    handleRects[it.key as? Long ?: return@firstOrNull false]?.contains(down.position) == true
+                                } ?: return@awaitEachGesture
+                                val original = latest
+                                val source = original.getOrNull(item.index) ?: return@awaitEachGesture
+                                if (source.second.uid != item.key) return@awaitEachGesture
+                                down.consume()
+                                preview = original
+                                draggingUid = source.second.uid
+                                grabOffsetInItemPx = down.position.y - item.offset
+                                pointerYInListPx = down.position.y
+                                var destination = -1
+                                try {
+                                    startDrag()
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    while (true) {
+                                        val change = awaitPointerEvent(pass).changes.singleOrNull() ?: break
+                                        if (change.id != down.id || change.isConsumed) break
+                                        change.consume()
+                                        pointerYInListPx = change.position.y
+                                        swap()
+                                        if (!change.pressed) {
+                                            val target = preview?.indexOfFirst { it.second.uid == source.second.uid } ?: -1
+                                            destination = original.getOrNull(target)?.first ?: -1
+                                            break
                                         }
                                     }
+                                } finally {
+                                    draggingUid = null
+                                    preview = null
+                                    finishDrag(source.first, destination)
+                                }
+                            }
+                        }) {
+                        val localUpNext = preview ?: upNextIndexed
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxWidth(),
+                            userScrollEnabled = draggingUid == null,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(bottom = 12.dp)
+                        ) {
+                            itemsIndexed(
+                                items = localUpNext,
+                                key = { _, (_, entry) -> entry.uid }
+                            ) { listIndex, (actualIndex, entry) ->
+                                val synced = tracks.firstOrNull { it.id == entry.track.id } ?: entry.track
+                                DisposableEffect(entry.uid) { onDispose { handleRects.remove(entry.uid) } }
+                                val isBeingDragged = draggingUid == entry.uid
+                                val offsetX = remember { Animatable(0f) }
+                                val scope = rememberCoroutineScope()
+                                val thresholdPx = with(LocalDensity.current) { 110.dp.toPx() }
+                                val swipeDirection by remember(thresholdPx) {
+                                    derivedStateOf { if (kotlin.math.abs(offsetX.value) <= 1f) 0 else offsetX.value.compareTo(0f) }
                                 }
 
-                                val queueRowInteraction = remember { MutableInteractionSource() }
-                                Row(
+                                Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .offset { IntOffset(offsetX.value.toInt(), 0) }
-                                        .pointerInput(entry.uid) {
-                                            detectHorizontalDragGestures(
-                                                onHorizontalDrag = { change, dragAmount ->
-                                                    change.consume()
-                                                    scope.launch {
-                                                        offsetX.snapTo(offsetX.value + dragAmount)
-                                                    }
-                                                },
-                                                onDragEnd = {
-                                                    scope.launch {
-                                                        if (kotlin.math.abs(offsetX.value) > thresholdPx) {
-                                                            val targetOffset = if (offsetX.value > 0f) 1000f else -1000f
-                                                            offsetX.animateTo(targetOffset, tween(180))
-                                                            onRemoveItem(actualIndex)
-                                                        } else {
-                                                            offsetX.animateTo(0f, IosSpring)
-                                                        }
-                                                    }
-                                                },
-                                                onDragCancel = {
-                                                    scope.launch {
-                                                        offsetX.animateTo(0f, IosSpring)
-                                                    }
-                                                }
-                                            )
-                                        }
-                                        .graphicsLayer {
-                                            translationY = if (isBeingDragged) dragOffsetY else 0f
-                                            scaleX = if (isBeingDragged) 1.03f else 1f
-                                            scaleY = if (isBeingDragged) 1.03f else 1f
-                                            shadowElevation = if (isBeingDragged) 12.dp.toPx() else 0f
-                                        }
-                                        .liquidClickable(interactionSource = queueRowInteraction, shape = RoundedCornerShape(16.dp), type = LiquidType.ROW, onClick = { onSelectIndex(actualIndex) })
-                                        .liquidGlassRow(CircleShape, isBeingDragged)
-                                        .padding(start = 10.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        .then(if (isBeingDragged) Modifier else Modifier.animateItem())
+                                        .zIndex(if (isBeingDragged) 10f else if (swipeDirection != 0) 2f else 1f)
                                 ) {
-                                    TrackArtwork(
-                                        uri = synced.uri,
-                                        size = 36.dp,
-                                        corner = 10.dp
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = synced.title,
-                                            color = Color.White,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Medium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = "${synced.artist} · ${formatDuration(synced.durationMs)}",
-                                            color = Color.White.copy(alpha = 0.54f),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                    if (swipeDirection != 0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .matchParentSize()
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .background(Color.Transparent)
+                                                .padding(horizontal = 16.dp),
+                                            contentAlignment = if (swipeDirection > 0) Alignment.CenterStart else Alignment.CenterEnd
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .graphicsLayer {
+                                                        val swipeProgress = (kotlin.math.abs(offsetX.value) / thresholdPx).coerceIn(0f, 1f)
+                                                        scaleX = 0.7f + 0.3f * swipeProgress
+                                                        scaleY = (0.7f + 0.3f * swipeProgress).coerceIn(0.7f, 1f)
+                                                        alpha = swipeProgress.coerceIn(0f, 1f)
+                                                    }
+                                                    .liquidGlassRow(CircleShape, true)
+                                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.DeleteOutline,
+                                                    contentDescription = "Remove",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Text(
+                                                    text = "Remove",
+                                                    color = Color.White,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                        }
                                     }
-                                    Box(
+
+                                    val queueRowInteraction = remember { MutableInteractionSource() }
+                                    Row(
                                         modifier = Modifier
-                                            .size(44.dp)
+                                            .fillMaxWidth()
+                                            .offset { IntOffset(offsetX.value.toInt(), 0) }
                                             .pointerInput(entry.uid) {
-                                                detectDragGestures(
-                                                    onDragStart = {
-                                                        draggedItemIndex = listIndex
-                                                        dragStartIndex = listIndex
-                                                        dragOffsetY = 0f
-                                                    },
-                                                    onDrag = { change, dragAmount ->
+                                                detectHorizontalDragGestures(
+                                                    onHorizontalDrag = { change, dragAmount ->
                                                         change.consume()
-                                                        dragOffsetY += dragAmount.y
-                                                        val currentIdx = draggedItemIndex ?: return@detectDragGestures
-                                                        val itemsList = currentUpNextIndexed
-                                                        val rawTarget = currentIdx + (dragOffsetY / itemHeightPx).toInt()
-                                                        val targetIdx = rawTarget.coerceIn(0, itemsList.lastIndex)
-                                                        if (targetIdx != currentIdx) {
-                                                            val sourceActual = itemsList[currentIdx].first
-                                                            val targetActual = itemsList[targetIdx].first
-                                                            onMoveItem(sourceActual, targetActual)
-                                                            draggedItemIndex = targetIdx
-                                                            dragOffsetY %= itemHeightPx
+                                                        scope.launch {
+                                                            offsetX.snapTo(offsetX.value + dragAmount)
                                                         }
                                                     },
                                                     onDragEnd = {
-                                                        val start = dragStartIndex
-                                                        val current = draggedItemIndex
-                                                        if (start != null && current != null && start != current) {
-                                                            val itemsList = currentUpNextIndexed
-                                                            if (start in itemsList.indices && current in itemsList.indices) {
-                                                                onMoveItem(itemsList[start].first, itemsList[current].first)
+                                                        scope.launch {
+                                                            if (kotlin.math.abs(offsetX.value) > thresholdPx) {
+                                                                val targetOffset = if (offsetX.value > 0f) 1000f else -1000f
+                                                                offsetX.animateTo(targetOffset, tween(180))
+                                                                onRemoveItem(actualIndex)
+                                                            } else {
+                                                                offsetX.animateTo(0f, IosSpring)
                                                             }
                                                         }
-                                                        draggedItemIndex = null
-                                                        dragStartIndex = null
-                                                        dragOffsetY = 0f
                                                     },
                                                     onDragCancel = {
-                                                        val start = dragStartIndex
-                                                        val current = draggedItemIndex
-                                                        if (start != null && current != null && start != current) {
-                                                            val itemsList = currentUpNextIndexed
-                                                            if (start in itemsList.indices && current in itemsList.indices) {
-                                                                onMoveItem(itemsList[current].first, itemsList[start].first)
-                                                            }
+                                                        scope.launch {
+                                                            offsetX.animateTo(0f, IosSpring)
                                                         }
-                                                        draggedItemIndex = null
-                                                        dragStartIndex = null
-                                                        dragOffsetY = 0f
                                                     }
                                                 )
-                                            },
-                                        contentAlignment = Alignment.Center
+                                            }
+                                            .graphicsLayer {
+                                                val info = if (isBeingDragged) listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == entry.uid } else null
+                                                translationY = if (isBeingDragged && info != null) {
+                                                    (pointerYInListPx - grabOffsetInItemPx) - info.offset.toFloat()
+                                                } else 0f
+                                                scaleX = if (isBeingDragged) 1.02f else 1f
+                                                scaleY = if (isBeingDragged) 1.02f else 1f
+                                                shadowElevation = if (isBeingDragged) 12.dp.toPx() else 0f
+                                            }
+                                            .liquidClickable(interactionSource = queueRowInteraction, shape = RoundedCornerShape(16.dp), type = LiquidType.ROW, onClick = { onSelectIndex(actualIndex) })
+                                            .liquidGlassRow(CircleShape, isBeingDragged)
+                                            .padding(start = 10.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.DragHandle,
-                                            contentDescription = "Reorder",
-                                            tint = Color.White.copy(alpha = 0.65f),
-                                            modifier = Modifier.size(22.dp)
+                                        TrackArtwork(
+                                            uri = synced.uri,
+                                            size = 36.dp,
+                                            corner = 10.dp
                                         )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = synced.title,
+                                                color = Color.White,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${synced.artist} · ${formatDuration(synced.durationMs)}",
+                                                color = Color.White.copy(alpha = 0.54f),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .onGloballyPositioned { coords ->
+                                                    val p = coords.positionInRoot() - origin.value
+                                                    handleRects[entry.uid] = Rect(p, p + Offset(coords.size.width.toFloat(), coords.size.height.toFloat()))
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DragHandle,
+                                                contentDescription = "Reorder",
+                                                tint = Color.White.copy(alpha = if (shuffleEnabled) 0.22f else 0.65f),
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
