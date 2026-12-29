@@ -20,16 +20,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -49,17 +45,12 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -105,7 +96,6 @@ import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
@@ -128,11 +118,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -153,7 +140,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -162,8 +148,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
@@ -171,28 +155,25 @@ import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.animation.core.animate
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.layout
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
@@ -217,7 +198,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
-import kotlin.math.roundToInt
 
 @Immutable
 internal data class AudioTrack(
@@ -240,16 +220,7 @@ private val IosSpring = spring<Float>(dampingRatio = 0.88f, stiffness = 300f)
 private val IosSpringDp = spring<Dp>(dampingRatio = 0.86f, stiffness = 320f)
 private val IosSpringOffset = spring<IntOffset>(dampingRatio = 0.88f, stiffness = 280f)
 
-private val AccentSky = Color(0xFF7DD3FC)
-private val DefaultAmbient = Color(0xFF38BDF8)
-private val RoyalBlueDeep = Color(0xFF031068)
-private val RoyalBlueMid = Color(0xFF113B9D)
-private val OceanTeal = Color(0xFF1E90B5)
-private val SeekMint = Color(0xFF5CE1B8)
-private val SeekLimeMid = Color(0xFFB5ED8A)
-private val SeekLimeEnd = Color(0xFFE4F277)
-private val FrostedFill = Color(0xD9101015)
-private val SheetFill = Color(0xEA0E0E14)
+private val AccentSky = Color.White
 private val CardShape = RoundedCornerShape(22.dp)
 private val LiquidCardShape = RoundedCornerShape(28.dp)
 private val PillShape = CircleShape
@@ -264,145 +235,10 @@ private val NonMusicKeywords = listOf(
 )
 private val TimestampNameRegex = Regex("""^\d{8}_\d{6}$""")
 
-private val LiquidDefaultFillBrush = Brush.linearGradient(
-    colors = listOf(Color.White.copy(alpha = 0.09f), Color.White.copy(alpha = 0.03f)),
-    start = Offset.Zero,
-    end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
-)
-
-private val LiquidRimBrush = Brush.linearGradient(
-    colors = listOf(
-        Color.White.copy(alpha = 0.58f),
-        Color.White.copy(alpha = 0.14f),
-        Color.White.copy(alpha = 0.45f)
-    ),
-    start = Offset.Zero,
-    end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
-)
-
-private val GlassBaseFillColor = Color(0xE60C0C10)
-
-private val GlassFrostedFillBrush = Brush.linearGradient(
-    listOf(
-        Color.White.copy(alpha = 0.08f),
-        Color.White.copy(alpha = 0.015f)
-    )
-)
-
-private val GlassDefaultFillBrush = Brush.verticalGradient(
-    listOf(
-        Color.White.copy(alpha = 0.10f),
-        Color.White.copy(alpha = 0.025f),
-        Color.White.copy(alpha = 0.04f)
-    )
-)
-
-private val GlassDefaultRimBrush = Brush.linearGradient(
-    listOf(
-        Color.White.copy(alpha = 0.30f),
-        Color.White.copy(alpha = 0.09f),
-        Color.White.copy(alpha = 0.025f)
-    )
-)
-
-private val GlassOverlayBrush = Brush.verticalGradient(
-    colors = listOf(Color.White.copy(alpha = 0.09f), Color.Transparent, Color.White.copy(alpha = 0.015f))
-)
-
 private val KeepGoingScrimBrush = Brush.verticalGradient(
     colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)),
     startY = 60f
 )
-
-private fun Modifier.liquidGlass(
-    shape: Shape = LiquidCardShape,
-    tintColor: Color? = null,
-    borderWidth: Dp = 1.dp
-): Modifier {
-    val fillBrush = if (tintColor == null) {
-        LiquidDefaultFillBrush
-    } else {
-        Brush.linearGradient(
-            colors = listOf(
-                lerp(Color.White, tintColor, 0.16f).copy(alpha = 0.10f),
-                lerp(Color.White, tintColor, 0.08f).copy(alpha = 0.035f)
-            ),
-            start = Offset.Zero,
-            end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
-        )
-    }
-
-    return clip(shape)
-        .background(fillBrush)
-        .border(width = borderWidth, brush = LiquidRimBrush, shape = shape)
-}
-
-private fun Modifier.glassSurface(
-    shape: Shape = CardShape,
-    frosted: Boolean = false,
-    active: Boolean = false,
-    tintColor: Color = AccentSky
-): Modifier {
-    val fillModifier = background(GlassBaseFillColor).then(if (frosted) {
-        background(FrostedFill).background(GlassFrostedFillBrush)
-    } else if (active) {
-        background(
-            Brush.linearGradient(
-                listOf(
-                    tintColor.copy(alpha = 0.16f),
-                    Color.White.copy(alpha = 0.03f)
-                )
-            )
-        )
-    } else {
-        background(GlassDefaultFillBrush)
-    })
-
-    val rimBrush = if (active) {
-        Brush.linearGradient(
-            listOf(
-                tintColor.copy(alpha = 0.58f),
-                Color.White.copy(alpha = 0.16f),
-                tintColor.copy(alpha = 0.06f)
-            )
-        )
-    } else {
-        GlassDefaultRimBrush
-    }
-
-    return clip(shape)
-        .then(fillModifier)
-        .drawWithContent {
-            drawContent()
-            drawRect(
-                brush = GlassOverlayBrush,
-                size = size
-            )
-        }
-        .border(width = 0.75.dp, brush = rimBrush, shape = shape)
-}
-
-@Composable
-private fun LiquidGlassSurface(
-    modifier: Modifier = Modifier,
-    shape: Shape = CardShape,
-    content: @Composable () -> Unit
-) {
-    Box(
-        modifier = modifier
-            .glassSurface(shape = shape, frosted = true)
-            .drawWithContent {
-                drawContent()
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(Color.White.copy(alpha = 0.10f), Color.Transparent, Color.White.copy(alpha = 0.02f))
-                    )
-                )
-            }
-    ) {
-        content()
-    }
-}
 
 internal enum class LiquidType {
     ICON, CARD, ROW, PILL
@@ -421,7 +257,7 @@ private val LiquidIconPressSpec = spring<Float>(
     stiffness = 3500f
 )
 private val LiquidIconReleaseSpec = spring<Float>(
-    dampingRatio = 0.66f,
+    dampingRatio = 0.70f,
     stiffness = 1200f
 )
 private val LiquidCardPressSpec = spring<Float>(
@@ -466,9 +302,9 @@ internal fun Modifier.liquidClickable(
     }
 
     val targetScale = when (type) {
-        LiquidType.ICON -> 0.905f
+        LiquidType.ICON -> 0.95f
         LiquidType.CARD -> 0.97f
-        LiquidType.PILL -> 0.95f
+        LiquidType.PILL -> 0.97f
         LiquidType.ROW -> 0.975f
     }
     val fillAlpha = when (type) {
@@ -499,7 +335,7 @@ internal fun Modifier.liquidClickable(
     val currentReleaseSpec by rememberUpdatedState(releaseSpec)
 
     LaunchedEffect(resolvedInteraction) {
-        val minPressDurationMs = 48L
+        val minPressDurationMs = 80L
         var pressStartNanos = 0L
         var pressJob: Job? = null
         var releaseJob: Job? = null
@@ -522,7 +358,7 @@ internal fun Modifier.liquidClickable(
                     releaseJob = launch {
                         val elapsedMs = (System.nanoTime() - pressStartNanos) / 1_000_000L
                         val remainingMs = minPressDurationMs - elapsedMs
-                        if (remainingMs > 0L && pressProgress.value < 0.9f) {
+                        if (remainingMs > 0L) {
                             delay(remainingMs)
                         }
                         pressJob?.cancel()
@@ -639,8 +475,23 @@ private fun PocketApp(player: Player?) {
 
     var tab by remember { mutableIntStateOf(0) }
     var fullPlayerOpen by remember { mutableStateOf(false) }
+    var fullPlayerMounted by remember { mutableStateOf(false) }
+    var fullPlayerLyrics by remember { mutableStateOf(false) }
     val playerExpand = remember { Animatable(0f) }
     val miniPlayerBounds = remember { MiniPlayerBoundsHolder() }
+
+    fun openFullPlayer() {
+        if (fullPlayerMounted) return
+        miniPlayerBounds.capture()
+        fullPlayerMounted = true
+        fullPlayerOpen = true
+    }
+
+    fun closeFullPlayer() {
+        if (!fullPlayerOpen) return
+        fullPlayerLyrics = false
+        fullPlayerOpen = false
+    }
     var queueSheetOpen by remember { mutableStateOf(false) }
     var glassSheetOpen by remember { mutableStateOf(false) }
     var glassStyle by remember { mutableStateOf(loadGlassStyle(context)) }
@@ -712,7 +563,7 @@ private fun PocketApp(player: Player?) {
             queue = emptyList()
             currentQueueIndex = -1
             pinnedRepeatOneIndex = -1
-            fullPlayerOpen = false
+            closeFullPlayer()
             positionMs = 0L
             durationMs = 0L
             isPlaying = false
@@ -768,25 +619,6 @@ private fun PocketApp(player: Player?) {
     val currentTrackId = currentTrack?.id
     var lastFullTrack by remember { mutableStateOf(currentTrack) }
     if (currentTrack != null) lastFullTrack = currentTrack
-
-    val currentArtworkUri = currentTrack?.uri
-    val cachedCurrentArtwork = remember(currentArtworkUri) {
-        currentArtworkUri?.let { MetadataLoader.getCachedArtwork(it, maxDimPx = 512, includePalette = true) }
-    }
-    var currentArtwork by remember(currentArtworkUri) {
-        mutableStateOf(cachedCurrentArtwork)
-    }
-    LaunchedEffect(currentArtworkUri) {
-        if (currentArtwork == null && currentArtworkUri != null) {
-            currentArtwork = MetadataLoader.loadArtwork(context, currentArtworkUri, maxDimPx = 512, includePalette = true)
-        }
-    }
-    val ambientTarget = currentArtwork?.dominantColor ?: DefaultAmbient
-    val ambientColor by animateColorAsState(
-        targetValue = ambientTarget,
-        animationSpec = tween(700),
-        label = "ambientTint"
-    )
 
     fun showFeedback(msg: String) {
         toastMessage = msg
@@ -1138,25 +970,34 @@ private fun PocketApp(player: Player?) {
 
     var isScrollingDown by remember { mutableStateOf(false) }
 
-    LaunchedEffect(activeScrollState) {
-        var previousScrollIndex = activeScrollState.firstVisibleItemIndex
-        var previousScrollOffset = activeScrollState.firstVisibleItemScrollOffset
-        snapshotFlow {
-            activeScrollState.firstVisibleItemIndex to activeScrollState.firstVisibleItemScrollOffset
-        }.collect { (currentIndex, currentOffset) ->
-            if (currentIndex > previousScrollIndex) {
-                isScrollingDown = true
-            } else if (currentIndex < previousScrollIndex) {
-                isScrollingDown = false
-            } else {
-                if (currentOffset > previousScrollOffset + 15) {
-                    isScrollingDown = true
-                } else if (currentOffset < previousScrollOffset - 15) {
-                    isScrollingDown = false
-                }
+    val deadzonePx = with(LocalDensity.current) { 30.dp.roundToPx() }.coerceAtLeast(1)
+    LaunchedEffect(activeScrollState, deadzonePx) {
+        var previous = activeScrollState.layoutInfo.visibleItemsInfo
+        var directionOffset = 0
+        var direction = 0
+        snapshotFlow { activeScrollState.layoutInfo.visibleItemsInfo }.collect { next ->
+            val first = previous.firstOrNull()
+            val match = first?.let { item -> next.firstOrNull { it.index == item.index } }
+            val nextFirst = next.firstOrNull()
+            val previousMatch = nextFirst?.let { item -> previous.firstOrNull { it.index == item.index } }
+            val delta = when {
+                first == null || nextFirst == null -> 0
+                match != null -> first.offset - match.offset
+                previousMatch != null -> previousMatch.offset - nextFirst.offset
+                else -> nextFirst.index.compareTo(first.index) * deadzonePx
             }
-            previousScrollIndex = currentIndex
-            previousScrollOffset = currentOffset
+            previous = next
+            val nextDirection = delta.compareTo(0)
+            if (nextDirection == 0) return@collect
+            if (nextDirection != direction) {
+                direction = nextDirection
+                directionOffset = 0
+            }
+            directionOffset += kotlin.math.abs(delta)
+            if (directionOffset >= deadzonePx) {
+                isScrollingDown = direction > 0
+                directionOffset = 0
+            }
         }
     }
 
@@ -1170,7 +1011,8 @@ private fun PocketApp(player: Player?) {
             addToPlaylistTrack != null ||
             glassSheetOpen ||
             queueSheetOpen ||
-            fullPlayerOpen ||
+            fullPlayerLyrics ||
+            fullPlayerMounted ||
             selectedPlaylistId != null
     ) {
         when {
@@ -1183,7 +1025,8 @@ private fun PocketApp(player: Player?) {
             addToPlaylistTrack != null -> addToPlaylistTrack = null
             glassSheetOpen -> glassSheetOpen = false
             queueSheetOpen -> queueSheetOpen = false
-            fullPlayerOpen -> fullPlayerOpen = false
+            fullPlayerLyrics -> fullPlayerLyrics = false
+            fullPlayerMounted -> closeFullPlayer()
             selectedPlaylistId != null -> selectedPlaylistId = null
         }
     }
@@ -1222,16 +1065,18 @@ private fun PocketApp(player: Player?) {
             ) {
                 TopHeader(
                     trackCount = tracks.size,
-                    ambientColor = ambientColor,
                     onScan = ::scanNow,
                     onPick = { picker.launch(arrayOf("audio/*")) }
                 )
 
                 Spacer(Modifier.height(14.dp))
 
-                Crossfade(
+                AnimatedContent(
                     targetState = tab,
-                    animationSpec = tween(durationMillis = 220),
+                    transitionSpec = {
+                        fadeIn(tween(240, easing = FastOutSlowInEasing)) togetherWith
+                            fadeOut(tween(220, easing = FastOutSlowInEasing))
+                    },
                     modifier = Modifier.weight(1f),
                     label = "mainTabCrossfade"
                 ) { currentTab ->
@@ -1307,44 +1152,45 @@ private fun PocketApp(player: Player?) {
                 animationSpec = spring(dampingRatio = 0.86f, stiffness = 260f),
                 label = "dockMorphProgress"
             )
-            val dockProgress = dockMorph.coerceIn(0f, 1f)
-            val density = LocalDensity.current
-            val miniSlideProgress = ((dockProgress - 0.25f) / 0.75f).coerceIn(0f, 1f)
-            val navBarProgress = (dockProgress / 0.40f).coerceIn(0f, 1f)
-            val navBarAlpha = (1f - navBarProgress).coerceIn(0f, 1f)
-            val navBarScale = 1f - 0.05f * navBarProgress
-            val navBarTranslateY = with(density) { 12.dp.toPx() } * navBarProgress
+            val miniSlideProgress = { ((dockMorph - 0.25f) / 0.75f).coerceIn(0f, 1f) }
+            val compact by remember { derivedStateOf { dockMorph > 0.5f } }
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp * (1f - miniSlideProgress))
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
                 miniTrack?.let { track ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp * miniSlideProgress),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         val homeInteraction = remember { MutableInteractionSource() }
                         val homeGlassStyle = LocalGlassStyle.current
                         Box(
                             modifier = Modifier
-                                .width(56.dp * miniSlideProgress)
-                                .height(56.dp * miniSlideProgress)
+                                .layout { measurable, constraints ->
+                                    val button = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                                    val reserved = ((56.dp + 8.dp).toPx() * miniSlideProgress()).toInt()
+                                    val height = (button.height * miniSlideProgress()).toInt()
+                                    layout(reserved, height) {
+                                        if (height > 0) button.placeRelative(0, (height - button.height) / 2)
+                                    }
+                                }
+                                .size(56.dp)
                                 .graphicsLayer {
-                                    alpha = miniSlideProgress
-                                    scaleX = miniSlideProgress.coerceAtLeast(0.01f)
-                                    scaleY = miniSlideProgress.coerceAtLeast(0.01f)
+                                    alpha = miniSlideProgress()
+                                    scaleX = alpha.coerceAtLeast(0.01f)
+                                    scaleY = scaleX
+                                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
                                 }
                                 .glassOuterShadow(style = homeGlassStyle, shape = CircleShape)
                                 .liquidClickable(
                                     interactionSource = homeInteraction,
                                     shape = CircleShape,
                                     type = LiquidType.ICON,
-                                    enabled = miniSlideProgress > 0.5f,
+                                    enabled = compact && !fullPlayerMounted,
                                     enableHaptic = true,
                                     onClick = { selectTab(HomeTabId) }
                                 ),
@@ -1375,7 +1221,7 @@ private fun PocketApp(player: Player?) {
                             track = track,
                             isPlaying = isPlaying,
                             progress = (positionMs.toFloat() / effectiveDuration.toFloat()).coerceIn(0f, 1f),
-                            compactProgress = dockProgress,
+                            compact = compact,
                             modifier = Modifier.weight(1f)
                                 .onGloballyPositioned { coords ->
                                     if (coords.size.width > 0 && coords.size.height > 0) {
@@ -1384,19 +1230,18 @@ private fun PocketApp(player: Player?) {
                                         miniPlayerBounds.top = position.y - miniPlayerBounds.rootY
                                         miniPlayerBounds.width = coords.size.width.toFloat()
                                         miniPlayerBounds.height = coords.size.height.toFloat()
-                                        if (!fullPlayerOpen) miniPlayerBounds.hasBounds = true
+                                        miniPlayerBounds.hasBounds = true
                                     }
                                 }
                                 .graphicsLayer {
                                     val p = playerExpand.value.coerceIn(0f, 1f)
-                                    val miniAlpha = (1f - ((p - 0.12f) / 0.18f)).coerceIn(0f, 1f)
-                                    val miniScale = 1f - 0.04f * (p / 0.30f).coerceIn(0f, 1f)
-                                    alpha = if (fullPlayerOpen) miniAlpha else 1f
-                                    scaleX = miniScale
-                                    scaleY = miniScale
+                                    val handoff = ((p - 0.30f) / 0.18f).coerceIn(0f, 1f)
+                                    alpha = 1f - handoff
+                                    scaleX = 1f - 0.04f * handoff
+                                    scaleY = scaleX
                                 },
-                            enabled = !fullPlayerOpen,
-                            onOpen = { fullPlayerOpen = true },
+                            enabled = !fullPlayerMounted,
+                            onOpen = ::openFullPlayer,
                             onOpenQueue = { queueSheetOpen = true },
                             onTogglePlay = ::togglePlayPause,
                             onNext = ::skipNext
@@ -1404,21 +1249,31 @@ private fun PocketApp(player: Player?) {
                     }
                 }
 
+                val dockInteractive by remember { derivedStateOf { dockMorph < 0.25f } }
+                val navBarAlpha = { 1f - (dockMorph / (if (dockCollapsed) 0.40f else 0.85f)).coerceIn(0f, 1f) }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .graphicsLayer {
-                            alpha = navBarAlpha
-                            scaleX = navBarScale
-                            scaleY = navBarScale
-                            translationY = navBarTranslateY
+                        .layout { measurable, constraints ->
+                            val dock = measurable.measure(constraints.copy(minHeight = 0))
+                            val height = ((dock.height + if (hasTrack) MINI_TO_DOCK_GAP.roundToPx() else 0) *
+                                (1f - miniSlideProgress())).toInt()
+                            layout(dock.width, height) {
+                                if (height > 0) dock.placeRelative(0, height - dock.height)
+                            }
                         }
-                        .height(56.dp * (1f - miniSlideProgress))
+                        .height(56.dp)
+                        .graphicsLayer {
+                            alpha = navBarAlpha()
+                            scaleX = 0.95f + 0.05f * alpha
+                            scaleY = scaleX
+                            translationY = 12.dp.toPx() * (1f - alpha)
+                        }
                 ) {
                     LiquidGlassNavBar(
                         selectedTab = tab,
-                        onSelectTab = { if (navBarAlpha > 0.5f) selectTab(it) },
-                        visibility = navBarAlpha
+                        onSelectTab = selectTab,
+                        isInteractive = dockInteractive && !fullPlayerMounted
                     )
                 }
             }
@@ -1440,11 +1295,12 @@ private fun PocketApp(player: Player?) {
                 onDismiss = { glassSheetOpen = false }
             )
 
-            FullPlayerPresentation(
-                visible = fullPlayerOpen && currentTrack != null,
+            if (fullPlayerMounted) FullPlayerPresentation(
+                visible = fullPlayerOpen,
                 expandProgress = playerExpand,
                 miniPlayerBounds = miniPlayerBounds,
-                onDismiss = { fullPlayerOpen = false }
+                onDismiss = ::closeFullPlayer,
+                onClosed = { fullPlayerMounted = false }
             ) { dragHandleModifier ->
                 (currentTrack ?: lastFullTrack)?.let { track ->
                     FullPlayerOverlay(
@@ -1454,10 +1310,11 @@ private fun PocketApp(player: Player?) {
                         durationMs = durationMs.takeIf { it > 0L } ?: track.durationMs,
                         shuffleEnabled = shuffleEnabled,
                         repeatMode = repeatMode,
-                        hasArtwork = currentArtwork?.bitmap != null,
-                        ambientColor = ambientColor,
+                        showLyrics = fullPlayerLyrics,
+                        onToggleLyrics = { fullPlayerLyrics = !fullPlayerLyrics },
+                        expandProgress = playerExpand,
                         dragHandleModifier = dragHandleModifier,
-                        onClose = { fullPlayerOpen = false },
+                        onClose = ::closeFullPlayer,
                         onOpenQueue = { queueSheetOpen = true },
                         onTogglePlay = ::togglePlayPause,
                         onPrevious = ::skipPrevious,
@@ -1576,7 +1433,7 @@ private fun PocketApp(player: Player?) {
                 toastMessage?.let { msg ->
                     Box(
                         modifier = Modifier
-                            .glassSurface(shape = PillShape, frosted = true)
+                            .liquidGlassPill(PillShape, false)
                             .padding(horizontal = 16.dp, vertical = 8.dp)
                     ) {
                         Text(
@@ -1607,7 +1464,17 @@ private class MiniPlayerBoundsHolder {
     var startWidth: Float = 0f
     var startHeight: Float = 0f
     var hasBounds: Boolean = false
+
+    fun capture() {
+        startLeft = left
+        startTop = top
+        startWidth = if (hasBounds) width else 0f
+        startHeight = height
+    }
 }
+
+private val MINI_TO_DOCK_GAP = 10.dp
+private val FullPlayerShell = Color(0xFF0A0A0D)
 
 private fun lerpF(start: Float, stop: Float, fraction: Float): Float = start + (stop - start) * fraction
 
@@ -1617,134 +1484,164 @@ private fun FullPlayerPresentation(
     expandProgress: Animatable<Float, AnimationVector1D>,
     miniPlayerBounds: MiniPlayerBoundsHolder,
     onDismiss: () -> Unit,
+    onClosed: () -> Unit,
     content: @Composable (dragHandleModifier: Modifier) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val dismissThresholdPx = remember(density) { with(density) { 140.dp.toPx() } }
+    val dismissThresholdPx = remember(density) { with(density) { 120.dp.toPx() } }
     val defaultCapsuleHeight = remember(density) { with(density) { 64.dp.toPx() } }
     val defaultCapsuleMargin = remember(density) { with(density) { 16.dp.toPx() } }
-    val dragOffsetY = remember { Animatable(0f) }
-    val morphPath = remember { androidx.compose.ui.graphics.Path() }
-    val rimStroke = remember(density) { androidx.compose.ui.graphics.drawscope.Stroke(with(density) { 1.dp.toPx() }) }
-    var sheetHeightPx by remember { mutableFloatStateOf(0f) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    val morphPath = remember { Path() }
+    val rimStroke = remember(density) { Stroke(with(density) { 1.dp.toPx() }) }
     var isDismissing by remember { mutableStateOf(false) }
     var dragJob by remember { mutableStateOf<Job?>(null) }
+    val dismiss by rememberUpdatedState(onDismiss)
+    val stillVisible by rememberUpdatedState(visible)
 
     LaunchedEffect(visible) {
         dragJob?.cancel()
         dragJob = null
         if (visible) {
             isDismissing = false
-            dragOffsetY.snapTo(0f)
+            dragOffsetY = 0f
             expandProgress.animateTo(1f, spring(dampingRatio = 0.88f, stiffness = 225f))
         } else {
-            expandProgress.animateTo(0f, spring(dampingRatio = 0.90f, stiffness = 240f))
-            dragOffsetY.snapTo(0f)
-            isDismissing = false
+            try {
+                expandProgress.animateTo(0f, spring(dampingRatio = 0.90f, stiffness = 250f))
+            } finally {
+                dragOffsetY = 0f
+                isDismissing = false
+                onClosed()
+            }
         }
     }
 
-    if (visible || expandProgress.value > 0.001f) {
-        val dragModifier = Modifier.draggable(
-            orientation = Orientation.Vertical,
-            enabled = (visible || expandProgress.value > 0.05f) && !isDismissing,
-            state = rememberDraggableState { delta ->
-                if (isDismissing) return@rememberDraggableState
-                val current = dragOffsetY.value
-                val resistance = if (current + delta < 0f) 0.25f else 0.92f
-                val next = (current + delta * resistance).coerceAtLeast(-48f)
-                scope.launch { dragOffsetY.snapTo(next) }
-            },
-            onDragStarted = {
+    run {
+        val dragModifier = Modifier.pointerInput(visible) {
+            if (!visible) return@pointerInput
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val tracker = VelocityTracker()
+                var pointerPosition = down.position
+                tracker.addPosition(down.uptimeMillis, pointerPosition)
                 dragJob?.cancel()
-                dragJob = null
-            },
-            onDragStopped = { velocity ->
-                if (isDismissing) return@draggable
-                if (dragOffsetY.value > dismissThresholdPx || velocity > 950f) {
-                    isDismissing = true
-                    val targetY = if (sheetHeightPx > 0f) sheetHeightPx else dismissThresholdPx * 4f
-                    val remaining = (1f - (dragOffsetY.value / targetY).coerceIn(0f, 1f))
-                    val durationMs = (remaining * 240f).toInt().coerceIn(80, 240)
-                    dragJob = scope.launch {
-                        dragOffsetY.animateTo(targetY, tween(durationMs, easing = FastOutSlowInEasing))
-                        onDismiss()
+                var distance = 0f
+                var dragging = false
+                var released = false
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        if (event.changes.any { it.id != down.id && it.pressed }) break
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (change.isConsumed || isDismissing) break
+                        val movement = change.position - change.previousPosition
+                        pointerPosition += movement
+                        tracker.addPosition(change.uptimeMillis, pointerPosition)
+                        if (!change.pressed) {
+                            released = true
+                            break
+                        }
+                        val delta = movement.y
+                        distance += delta
+                        if (!dragging && distance > viewConfiguration.touchSlop) dragging = true
+                        if (dragging && delta > 0f) {
+                            dragOffsetY += delta * 0.92f
+                            change.consume()
+                        }
                     }
-                } else {
-                    dragJob = scope.launch { dragOffsetY.animateTo(0f, IosSpring) }
+                    if (released && dragging && !isDismissing &&
+                        (dragOffsetY > dismissThresholdPx || tracker.calculateVelocity().y > 900f)) {
+                        isDismissing = true
+                        dismiss()
+                    }
+                } finally {
+                    if (stillVisible && !isDismissing && dragOffsetY > 0f) {
+                        dragJob = scope.launch {
+                            animate(dragOffsetY, 0f, animationSpec = IosSpring) { value, _ -> dragOffsetY = value }
+                        }
+                    }
                 }
             }
-        )
+        }
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .onSizeChanged { if (it.height > 0) sheetHeightPx = it.height.toFloat() }
+                .pointerInput(visible) {
+                    // Block taps on invisible controls and on the screen below the morph.
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                            if (!visible || expandProgress.value < 0.55f) {
+                                event.changes.forEach { it.consume() }
+                            }
+                        }
+                    }
+                }
                 .drawWithContent {
                     if (size.width <= 0f || size.height <= 0f) return@drawWithContent
                     val p = expandProgress.value.coerceIn(0f, 1f)
-                    val startW = if (miniPlayerBounds.hasBounds && miniPlayerBounds.width > 0f) miniPlayerBounds.width else size.width - defaultCapsuleMargin * 2f
-                    val startH = if (miniPlayerBounds.hasBounds && miniPlayerBounds.height > 0f) miniPlayerBounds.height else defaultCapsuleHeight
-                    val startLeft = if (miniPlayerBounds.hasBounds) miniPlayerBounds.left else defaultCapsuleMargin
-                    val startTop = if (miniPlayerBounds.hasBounds) miniPlayerBounds.top else size.height - startH - defaultCapsuleMargin
+                    val drag = dragOffsetY * if (visible) 1f else p
+                    val scrimP = ((p - 0.10f) / 0.90f).coerceIn(0f, 1f)
+                    val scrimAlpha = scrimP * scrimP * 0.68f * (1f - (drag / dismissThresholdPx).coerceIn(0f, 1f) * 0.75f)
+                    if (scrimAlpha > 0f) drawRect(Color.Black, alpha = scrimAlpha)
+                    val shellAlpha = (p / 0.22f).coerceIn(0f, 1f)
+                    val startW = if (miniPlayerBounds.startWidth > 0f) miniPlayerBounds.startWidth else size.width - defaultCapsuleMargin * 2f
+                    val startH = if (miniPlayerBounds.startHeight > 0f) miniPlayerBounds.startHeight else defaultCapsuleHeight
+                    val startLeft = if (miniPlayerBounds.startWidth > 0f) miniPlayerBounds.startLeft else defaultCapsuleMargin
+                    val startTop = if (miniPlayerBounds.startWidth > 0f) miniPlayerBounds.startTop else size.height - startH - defaultCapsuleMargin
                     val curLeft = lerpF(startLeft, 0f, p)
-                    val curTop = lerpF(startTop, 0f, p) + dragOffsetY.value * p
+                    val curTop = (lerpF(startTop, 0f, p) + drag).coerceIn(0f, size.height)
+                    val curH = size.height - curTop
                     val curW = lerpF(startW, size.width, p)
-                    val curH = lerpF(startH, size.height, p)
                     val startCorner = minOf(startW, startH) * 0.5f
                     val curCorner = lerpF(startCorner, 0f, p).coerceAtLeast(0f)
-                    val scrimT = ((p - 0.15f) / 0.85f).coerceIn(0f, 1f)
-                    val scrimAlpha = (0.68f * scrimT * scrimT).coerceIn(0f, 0.68f)
-                    if (scrimAlpha > 0f) drawRect(Color.Black.copy(alpha = scrimAlpha))
-                    val shellAlpha = (p / 0.20f).coerceIn(0f, 1f)
-                    if (shellAlpha <= 0.001f) {
-                        this@drawWithContent.drawContent()
-                        return@drawWithContent
-                    }
                     morphPath.reset()
                     morphPath.addRoundRect(
-                        androidx.compose.ui.geometry.RoundRect(
+                        RoundRect(
                             curLeft, curTop, curLeft + curW, curTop + curH,
-                            androidx.compose.ui.geometry.CornerRadius(curCorner, curCorner)
+                            CornerRadius(curCorner, curCorner)
                         )
                     )
                     clipPath(morphPath) {
-                        drawRect(Color(0xFF0A0A0D).copy(alpha = shellAlpha.coerceIn(0f, 1f)))
+                        drawRect(FullPlayerShell, alpha = shellAlpha)
                         this@drawWithContent.drawContent()
-                        if (p < 0.96f) {
-                            drawRoundRect(
-                                color = Color.White.copy(alpha = (0.42f * shellAlpha * (1f - p)).coerceIn(0f, 1f)),
-                                topLeft = Offset(curLeft, curTop),
-                                size = Size(curW, curH),
-                                cornerRadius = CornerRadius(curCorner, curCorner),
-                                style = rimStroke
-                            )
-                        }
+                        if (p < 0.96f) drawRoundRect(
+                            color = Color.White.copy(alpha = (0.42f * shellAlpha * (1f - p)).coerceIn(0f, 1f)),
+                            topLeft = Offset(curLeft, curTop),
+                            size = Size(curW, curH),
+                            cornerRadius = CornerRadius(curCorner, curCorner),
+                            style = rimStroke
+                        )
                     }
                 }
                 .graphicsLayer {
                     val p = expandProgress.value.coerceIn(0f, 1f)
-                    val progress = (dragOffsetY.value / dismissThresholdPx).coerceIn(0f, 1f)
-                    alpha = if (!visible && p < 0.05f) 0f else 1f - progress * 0.18f
+                    val offset = dragOffsetY * if (visible) 1f else p
+                    val drag = (offset / dismissThresholdPx).coerceIn(0f, 1f)
+                    translationY = offset
+                    alpha = if (!visible && p < 0.001f) 0f else 1f - drag * 0.18f
+                    val dragScale = 1f - drag * 0.025f
+                    scaleX = dragScale
+                    scaleY = dragScale
                 }
-                .then(dragModifier)
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
                         val p = expandProgress.value.coerceIn(0f, 1f)
-                        alpha = ((p - 0.14f) / 0.30f).coerceIn(0f, 1f)
-                        val easeOut = 1f - (1f - p) * (1f - p)
-                        val contentScale = lerpF(0.88f, 1f, easeOut)
+                        alpha = ((p - 0.28f) / 0.30f).coerceIn(0f, 1f)
+                        val contentScale = lerpF(0.94f, 1f, p)
                         scaleX = contentScale
                         scaleY = contentScale
-                        translationY = lerpF(with(density) { 24.dp.toPx() }, 0f, easeOut)
+                        translationY = lerpF(with(density) { 24.dp.toPx() }, 0f, p)
                         transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
                     }
             ) {
-                content(Modifier)
+                content(dragModifier)
             }
         }
     }
@@ -1753,7 +1650,6 @@ private fun FullPlayerPresentation(
 @Composable
 private fun TopHeader(
     trackCount: Int,
-    ambientColor: Color,
     onScan: () -> Unit,
     onPick: () -> Unit
 ) {
@@ -1772,7 +1668,7 @@ private fun TopHeader(
             Box(
                 modifier = Modifier
                     .size(38.dp)
-                    .glassSurface(shape = RoundedCornerShape(13.dp), active = true, tintColor = ambientColor),
+                    .liquidGlassPill(RoundedCornerShape(13.dp), true),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -1827,7 +1723,7 @@ private fun GlassPillButton(
     Row(
         modifier = Modifier
             .liquidClickable(interactionSource = interactionSource, shape = PillShape, type = LiquidType.PILL, onClick = onClick)
-            .glassSurface(shape = PillShape, active = accent, tintColor = Color.White)
+            .liquidGlassPill(PillShape, accent)
             .padding(horizontal = 13.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -1948,7 +1844,7 @@ private fun HomeTab(
                 ) {
                     Box(
                         modifier = Modifier
-                            .glassSurface(shape = PillShape, active = true, tintColor = Color(0xFFFF7A00))
+                            .liquidGlassPill(PillShape, true)
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -1987,7 +1883,7 @@ private fun HomeTab(
                     Box(
                         modifier = Modifier
                             .liquidClickable(interactionSource = moodInteraction, shape = PillShape, type = LiquidType.PILL, onClick = { selectedMood = mood })
-                            .glassSurface(shape = PillShape, active = selected, tintColor = Color.White)
+                            .liquidGlassPill(PillShape, selected)
                             .padding(horizontal = 16.dp, vertical = 8.dp)
                     ) {
                         Text(
@@ -2026,7 +1922,7 @@ private fun HomeTab(
                         track = track,
                         isActive = isActive,
                         isPlaying = isActive && isPlaying,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).aspectRatio(1f),
                         onClick = { onPlay(track) }
                     )
                 }
@@ -2138,7 +2034,7 @@ private fun QuickPickTileFlush(
     Row(
         modifier = modifier
             .liquidClickable(interactionSource = interactionSource, shape = RoundedCornerShape(16.dp), type = LiquidType.CARD, onClick = onClick)
-            .glassSurface(shape = RoundedCornerShape(16.dp), active = isActive)
+            .liquidGlassCard(RoundedCornerShape(16.dp))
             .padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -2187,7 +2083,7 @@ private fun KeepGoingCard(
             .width(130.dp)
             .height(180.dp)
             .liquidClickable(interactionSource = interactionSource, shape = RoundedCornerShape(20.dp), type = LiquidType.CARD, onClick = onClick)
-            .glassSurface(shape = RoundedCornerShape(20.dp), active = isActive)
+            .liquidGlassCard(RoundedCornerShape(20.dp))
     ) {
         TrackArtwork(
             uri = track.uri,
@@ -2247,8 +2143,8 @@ private fun RankedTrackRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .liquidClickable(interactionSource = interactionSource, shape = RoundedCornerShape(16.dp), type = LiquidType.ROW, onClick = onPlay)
-            .glassSurface(shape = RoundedCornerShape(16.dp), active = isActive)
+            .liquidClickable(interactionSource = interactionSource, shape = CircleShape, type = LiquidType.ROW, onClick = onPlay)
+            .liquidGlassRow(CircleShape, isActive)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -2263,7 +2159,7 @@ private fun RankedTrackRow(
         TrackArtwork(
             uri = track.uri,
             size = 40.dp,
-            corner = 10.dp,
+            corner = 20.dp,
             isActive = isActive,
             isPlaying = isPlaying,
             showEqualizerOverlay = isActive
@@ -2292,7 +2188,7 @@ private fun RankedTrackRow(
             Icon(
                 imageVector = if (track.liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                 contentDescription = "Like",
-                tint = if (track.liked) Color(0xFFFB7185) else Color.White.copy(alpha = 0.45f),
+                tint = if (track.liked) Color.White else Color.White.copy(alpha = 0.45f),
                 modifier = Modifier.size(18.dp)
             )
         }
@@ -2311,7 +2207,7 @@ private fun GoToTile(
         modifier = Modifier
             .width(110.dp)
             .liquidClickable(interactionSource = interactionSource, shape = RoundedCornerShape(16.dp), type = LiquidType.CARD, onClick = onClick)
-            .glassSurface(shape = RoundedCornerShape(16.dp), active = isActive)
+            .liquidGlassCard(RoundedCornerShape(16.dp))
             .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
@@ -2450,7 +2346,7 @@ private fun GlassFilterPill(
     Box(
         modifier = Modifier
             .liquidClickable(interactionSource = interactionSource, shape = PillShape, type = LiquidType.PILL, onClick = onClick)
-            .glassSurface(shape = PillShape, active = selected, tintColor = Color.White)
+            .liquidGlassPill(PillShape, selected)
             .padding(horizontal = 15.dp, vertical = 8.dp)
     ) {
         Text(
@@ -2480,7 +2376,7 @@ private fun SearchTab(
         OutlinedTextField(
             value = query,
             onValueChange = setQuery,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().liquidGlassInput(PillShape),
             placeholder = {
                 Text("Songs, artists, or format", color = Color.White.copy(alpha = 0.42f))
             },
@@ -2572,8 +2468,8 @@ private fun TrackRowCard(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .liquidClickable(interactionSource = rowInteraction, shape = RoundedCornerShape(20.dp), type = LiquidType.ROW, onClick = onPlay)
-            .glassSurface(shape = RoundedCornerShape(20.dp), active = isActive)
+            .liquidClickable(interactionSource = rowInteraction, shape = CircleShape, type = LiquidType.ROW, onClick = onPlay)
+            .liquidGlassRow(CircleShape, isActive)
             .padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -2581,7 +2477,7 @@ private fun TrackRowCard(
         TrackArtwork(
             uri = track.uri,
             size = 46.dp,
-            corner = 13.dp,
+            corner = 23.dp,
             isActive = isActive,
             isPlaying = isPlaying,
             showEqualizerOverlay = isActive
@@ -2632,7 +2528,7 @@ private fun TrackRowCard(
                 Icon(
                     imageVector = if (track.liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                     contentDescription = "Like",
-                    tint = if (track.liked) Color(0xFFFB7185) else Color.White.copy(alpha = 0.48f),
+                    tint = if (track.liked) Color.White else Color.White.copy(alpha = 0.48f),
                     modifier = Modifier.size(19.dp)
                 )
             }
@@ -2656,7 +2552,8 @@ private fun TrackRowCard(
                 DropdownMenu(
                     expanded = menuExpanded,
                     onDismissRequest = { menuExpanded = false },
-                    containerColor = Color(0xF015151C),
+                    modifier = Modifier.liquidGlassPanel(RoundedCornerShape(16.dp), elevated = true),
+                    containerColor = Color.Transparent,
                     shape = RoundedCornerShape(16.dp)
                 ) {
                     DropdownMenuItem(
@@ -2722,10 +2619,7 @@ private fun TrackArtwork(
     Box(
         modifier = modifier
             .size(size)
-            .liquidGlass(
-                shape = RoundedCornerShape(corner),
-                tintColor = if (isActive) artwork?.dominantColor ?: AccentSky else null
-            ),
+            .liquidGlassRow(RoundedCornerShape(corner), isActive),
         contentAlignment = Alignment.Center
     ) {
         if (imageBitmap != null) {
@@ -2763,8 +2657,8 @@ private fun EqualizerBars(
     isPlaying: Boolean,
     color: Color
 ) {
-    val transition = rememberInfiniteTransition(label = "eqBars")
-    val anim1 by transition.animateFloat(
+    val transition = if (isPlaying) rememberInfiniteTransition(label = "eqBars") else null
+    val anim1 = transition?.animateFloat(
         initialValue = 0.28f,
         targetValue = 0.96f,
         animationSpec = infiniteRepeatable(
@@ -2773,7 +2667,7 @@ private fun EqualizerBars(
         ),
         label = "eq1"
     )
-    val anim2 by transition.animateFloat(
+    val anim2 = transition?.animateFloat(
         initialValue = 0.92f,
         targetValue = 0.32f,
         animationSpec = infiniteRepeatable(
@@ -2782,7 +2676,7 @@ private fun EqualizerBars(
         ),
         label = "eq2"
     )
-    val anim3 by transition.animateFloat(
+    val anim3 = transition?.animateFloat(
         initialValue = 0.42f,
         targetValue = 1.0f,
         animationSpec = infiniteRepeatable(
@@ -2792,23 +2686,18 @@ private fun EqualizerBars(
         label = "eq3"
     )
 
-    val b1 by animateFloatAsState(if (isPlaying) anim1 else 0.24f, tween(200), label = "eqSmooth1")
-    val b2 by animateFloatAsState(if (isPlaying) anim2 else 0.34f, tween(200), label = "eqSmooth2")
-    val b3 by animateFloatAsState(if (isPlaying) anim3 else 0.24f, tween(200), label = "eqSmooth3")
-
-    Row(
-        modifier = Modifier.height(16.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
-        verticalAlignment = Alignment.Bottom
-    ) {
-        listOf(b1, b2, b3).forEach { fraction ->
-            Box(
-                modifier = Modifier
-                    .width(3.dp)
-                    .fillMaxHeight(fraction.coerceIn(0.18f, 1f))
-                    .clip(CircleShape)
-                    .background(color)
-            )
+    Canvas(Modifier.width(14.dp).height(16.dp)) {
+        val barWidth = 3.dp.toPx()
+        val radius = CornerRadius(barWidth / 2f)
+        repeat(3) { index ->
+            val fraction = when (index) {
+                0 -> anim1?.value ?: 0.24f
+                1 -> anim2?.value ?: 0.34f
+                else -> anim3?.value ?: 0.24f
+            }
+            val height = size.height * fraction
+            drawRoundRect(color, Offset(index * (size.width - barWidth) / 2f, size.height - height),
+                Size(barWidth, height), radius)
         }
     }
 }
@@ -2817,8 +2706,7 @@ private fun EqualizerBars(
 private fun FormatTag(format: String, active: Boolean) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(if (active) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.08f))
+            .liquidGlassPill(PillShape, active)
             .padding(horizontal = 6.dp, vertical = 2.dp)
     ) {
         Text(
@@ -2861,7 +2749,7 @@ private fun MiniPlayerCard(
     track: AudioTrack,
     isPlaying: Boolean,
     progress: Float,
-    compactProgress: Float,
+    compact: Boolean,
     modifier: Modifier,
     enabled: Boolean = true,
     onOpen: () -> Unit,
@@ -2870,29 +2758,19 @@ private fun MiniPlayerCard(
     onNext: () -> Unit
 ) {
     val miniInteraction = remember { MutableInteractionSource() }
-    val miniPressed by miniInteraction.collectIsPressedAsState()
-    val miniPressScale by animateFloatAsState(
-        targetValue = if (miniPressed) 0.985f else 1f,
-        animationSpec = spring(dampingRatio = 0.76f, stiffness = 520f),
-        label = "miniPlayerPressScale"
-    )
     val cardShape = CircleShape
     val glassStyle = LocalGlassStyle.current
     val clearTextShadow = rememberClearTextShadow(glassStyle)
     val isLensGlass = glassStyle == GlassStyle.LIQUID || glassStyle == GlassStyle.CLEAR
-    val artworkSize = 36.dp + 8.dp * (1f - compactProgress)
-    val sideButtonSize = 30.dp + 4.dp * (1f - compactProgress)
-    val playButtonSize = 34.dp + 4.dp * (1f - compactProgress)
-    val horizontalPadding = 6.dp + 4.dp * (1f - compactProgress)
-    val rowSpacing = 4.dp + 6.dp * (1f - compactProgress)
-    val controlSpacing = 4.dp + 2.dp * (1f - compactProgress)
+    val artworkSize = if (compact) 36.dp else 44.dp
+    val sideButtonSize = if (compact) 30.dp else 34.dp
+    val playButtonSize = if (compact) 34.dp else 38.dp
+    val horizontalPadding = if (compact) 6.dp else 10.dp
+    val rowSpacing = if (compact) 4.dp else 10.dp
+    val controlSpacing = if (compact) 4.dp else 6.dp
 
     Box(
         modifier = modifier
-            .graphicsLayer {
-                scaleX = miniPressScale
-                scaleY = miniPressScale
-            }
             .glassOuterShadow(style = glassStyle, shape = cardShape)
             .liquidClickable(interactionSource = miniInteraction, shape = cardShape, type = LiquidType.CARD, enabled = enabled, onClick = onOpen)
     ) {
@@ -2953,14 +2831,14 @@ private fun MiniPlayerCard(
                 Box(
                     modifier = Modifier
                         .size(sideButtonSize)
-                        .liquidClickable(interactionSource = queueInteraction, shape = CircleShape, type = LiquidType.ICON, onClick = onOpenQueue)
+                        .liquidClickable(interactionSource = queueInteraction, shape = CircleShape, type = LiquidType.ICON, enabled = enabled, onClick = onOpenQueue)
                         .then(
                             if (isLensGlass) {
                                 Modifier
                                     .clearGlassIconScrim(glassStyle, CircleShape)
                                     .border(0.8.dp, Color.White.copy(alpha = 0.28f), CircleShape)
                             } else {
-                                Modifier.liquidGlass(shape = CircleShape)
+                                Modifier.liquidGlassPill(CircleShape, false)
                             }
                         ),
                     contentAlignment = Alignment.Center
@@ -2977,7 +2855,7 @@ private fun MiniPlayerCard(
                 Box(
                     modifier = Modifier
                         .size(playButtonSize)
-                        .liquidClickable(interactionSource = playInteraction, shape = CircleShape, type = LiquidType.ICON, enableHaptic = true, onClick = onTogglePlay)
+                        .liquidClickable(interactionSource = playInteraction, shape = CircleShape, type = LiquidType.ICON, enabled = enabled, enableHaptic = true, onClick = onTogglePlay)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = if (isLensGlass) 0.12f else 0.16f))
                         .clearGlassIconScrim(glassStyle, CircleShape)
@@ -2995,14 +2873,14 @@ private fun MiniPlayerCard(
                 Box(
                     modifier = Modifier
                         .size(sideButtonSize)
-                        .liquidClickable(interactionSource = nextInteraction, shape = CircleShape, type = LiquidType.ICON, enableHaptic = true, onClick = onNext)
+                        .liquidClickable(interactionSource = nextInteraction, shape = CircleShape, type = LiquidType.ICON, enabled = enabled, enableHaptic = true, onClick = onNext)
                         .then(
                             if (isLensGlass) {
                                 Modifier
                                     .clearGlassIconScrim(glassStyle, CircleShape)
                                     .border(0.8.dp, Color.White.copy(alpha = 0.28f), CircleShape)
                             } else {
-                                Modifier.liquidGlass(shape = CircleShape)
+                                Modifier.liquidGlassPill(CircleShape, false)
                             }
                         ),
                     contentAlignment = Alignment.Center
@@ -3045,7 +2923,7 @@ private data class NavItem(val tabId: Int, val label: String, val icon: ImageVec
 private fun LiquidGlassNavBar(
     selectedTab: Int,
     onSelectTab: (Int) -> Unit,
-    visibility: Float = 1f
+    isInteractive: Boolean = true
 ) {
     val glassStyle = LocalGlassStyle.current
     val clearTextShadow = rememberClearTextShadow(glassStyle)
@@ -3059,29 +2937,31 @@ private fun LiquidGlassNavBar(
     val activeSlot = navItems.indexOfFirst { it.tabId == selectedTab }.coerceAtLeast(0)
     val currentNavItems by rememberUpdatedState(navItems)
     val currentOnSelectTab by rememberUpdatedState(onSelectTab)
-    val isInteractive = visibility > 0.5f
     val bubbleExpand = remember { Animatable(0f) }
     val gestureScope = rememberCoroutineScope()
     var scrubSlot by remember { mutableStateOf<Float?>(null) }
     var pendingSlot by remember { mutableIntStateOf(-1) }
     var previousBubbleCenter by remember { mutableFloatStateOf(activeSlot + 0.5f) }
     var movingRight by remember { mutableStateOf(true) }
-    val previewSlot = scrubSlot
-        ?: pendingSlot.takeIf { it >= 0 && it != activeSlot }?.plus(0.5f)
-    val hoveredSlot = previewSlot?.toInt()?.coerceIn(navItems.indices) ?: activeSlot
-    val bubbleCenter = previewSlot?.coerceIn(0.5f, navItems.size - 0.5f) ?: (activeSlot + 0.5f)
+    val hoveredSlot by remember(activeSlot) {
+        derivedStateOf { scrubSlot?.toInt()?.coerceIn(navItems.indices) ?: pendingSlot.takeIf { it >= 0 } ?: activeSlot }
+    }
     var bubbleJob by remember { mutableStateOf<Job?>(null) }
+
+    LaunchedEffect(activeSlot) {
+        pendingSlot = -1
+    }
 
     fun animateBubble(expand: Boolean, tap: Boolean = false) {
         bubbleJob?.cancel()
         bubbleJob = gestureScope.launch {
             if (tap) {
-                bubbleExpand.animateTo(1f, spring(dampingRatio = 0.84f, stiffness = 340f))
-                bubbleExpand.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 260f))
+                bubbleExpand.animateTo(1f, spring(dampingRatio = 0.85f, stiffness = 320f))
+                bubbleExpand.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = 280f))
             } else {
                 bubbleExpand.animateTo(
                     if (expand) 1f else 0f,
-                    spring(dampingRatio = 0.84f, stiffness = 300f)
+                    spring(dampingRatio = 0.85f, stiffness = 290f)
                 )
             }
         }
@@ -3090,13 +2970,7 @@ private fun LiquidGlassNavBar(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(60.dp * visibility)
-            .graphicsLayer {
-                alpha = visibility
-                scaleX = 1f - (1f - visibility) * 0.04f
-                scaleY = 1f - (1f - visibility) * 0.04f
-                translationY = 10.dp.toPx() * visibility
-            }
+            .height(60.dp)
             .glassOuterShadow(style = glassStyle, shape = PillShape)
     ) {
         Box(
@@ -3113,14 +2987,13 @@ private fun LiquidGlassNavBar(
                 .fillMaxSize()
                 .padding(4.dp)
         ) {
-            val targetCenter = previewSlot?.coerceIn(0.5f, navItems.size - 0.5f)
-                ?: (activeSlot + 0.5f)
+            val targetCenter = hoveredSlot + 0.5f
             LaunchedEffect(targetCenter) {
                 movingRight = targetCenter >= previousBubbleCenter
                 previousBubbleCenter = targetCenter
             }
             val bubbleCenter = targetCenter
-            val isScrubbing = scrubSlot != null
+            val isScrubbing by remember { derivedStateOf { scrubSlot != null } }
             val tabWidth = maxWidth / navItems.size
             LaunchedEffect(activeSlot, tabWidth, isInteractive) {
                 if (!isInteractive) {
@@ -3133,48 +3006,44 @@ private fun LiquidGlassNavBar(
                 }
             }
             val startStiffness = when {
-                isScrubbing -> 400f
-                movingRight -> 210f
+                isScrubbing -> 320f
+                movingRight -> 260f
                 else -> 320f
             }
             val endStiffness = when {
-                isScrubbing -> 400f
+                isScrubbing -> 320f
                 movingRight -> 320f
-                else -> 210f
+                else -> 260f
             }
-            val edgeDamping = if (isScrubbing) 0.86f else 0.84f
-            val pillStart by animateDpAsState(
+            val edgeDamping = 0.85f
+            val pillStart = animateDpAsState(
                 targetValue = tabWidth * (bubbleCenter - 0.5f),
                 animationSpec = spring(dampingRatio = edgeDamping, stiffness = startStiffness),
                 label = "navPillLeadingEdge"
             )
-            val pillEnd by animateDpAsState(
+            val pillEnd = animateDpAsState(
                 targetValue = tabWidth * (bubbleCenter + 0.5f),
                 animationSpec = spring(dampingRatio = edgeDamping, stiffness = endStiffness),
                 label = "navPillTrailingEdge"
             )
-            val pillWidth = (pillEnd - pillStart).coerceAtLeast(0.dp)
-
-                    Box(
-                        modifier = Modifier
-                            .offset(x = pillStart)
-                            .width(pillWidth)
-                            .fillMaxHeight()
-                            .graphicsLayer {
-                                val visibilityProgress = visibility.coerceIn(0f, 1f)
-                                alpha = visibilityProgress
-                                val scale = 0.96f + 0.04f * visibilityProgress
-                                scaleX = scale * (1f + 0.035f * bubbleExpand.value)
-                                scaleY = scale * (1f + 0.05f * bubbleExpand.value)
-                            }
-                            .clip(PillShape)
-                            .background(Color.White.copy(alpha = 0.16f))
-                            .border(
-                                width = 0.75.dp,
-                                color = Color.White.copy(alpha = 0.32f),
-                                shape = PillShape
-                            )
-                    )
+            Box(
+                modifier = Modifier
+                    .layout { measurable, constraints ->
+                        val left = pillStart.value.roundToPx()
+                        val width = (pillEnd.value.roundToPx() - left).coerceIn(0, constraints.maxWidth)
+                        val pill = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
+                        layout(constraints.maxWidth, pill.height) { pill.placeRelative(left, 0) }
+                    }
+                    .fillMaxHeight()
+                    .graphicsLayer {
+                        val scrub = scrubSlot?.coerceIn(0.5f, navItems.size - 0.5f)
+                        translationX = if (scrub == null) 0f else
+                            scrub * tabWidth.toPx() - (pillStart.value.toPx() + pillEnd.value.toPx()) * 0.5f
+                        scaleX = 1f + 0.035f * bubbleExpand.value
+                        scaleY = 1f + 0.05f * bubbleExpand.value
+                    }
+                    .liquidGlassPill(PillShape, true)
+            )
 
             Row(
                 modifier = Modifier
@@ -3199,7 +3068,7 @@ private fun LiquidGlassNavBar(
                                         break
                                     }
                                     val change = event.changes.firstOrNull { it.id == down.id }
-                                    if (change == null) {
+                                    if (change == null || change.isConsumed) {
                                         canceled = true
                                         break
                                     }
@@ -3222,10 +3091,7 @@ private fun LiquidGlassNavBar(
                                 if (canceled || !released) {
                                     scrubSlot = null
                                     pendingSlot = -1
-                                    bubbleJob?.cancel()
-                                    gestureScope.launch {
-                                        bubbleExpand.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 380f))
-                                    }
+                                    animateBubble(expand = false)
                                 } else {
                                     if (!dragging) {
                                         slot = (down.position.x / slotWidthPx).toInt()
@@ -3293,8 +3159,9 @@ private fun FullPlayerOverlay(
     durationMs: Long,
     shuffleEnabled: Boolean,
     repeatMode: Int,
-    hasArtwork: Boolean,
-    ambientColor: Color,
+    showLyrics: Boolean,
+    onToggleLyrics: () -> Unit,
+    expandProgress: Animatable<Float, AnimationVector1D>,
     dragHandleModifier: Modifier,
     onClose: () -> Unit,
     onOpenQueue: () -> Unit,
@@ -3311,19 +3178,7 @@ private fun FullPlayerOverlay(
     val safeDuration = durationMs.coerceAtLeast(1L)
     var draggingFraction by remember { mutableStateOf<Float?>(null) }
     val sliderFraction = draggingFraction ?: (positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
-    var showLyrics by remember { mutableStateOf(false) }
 
-    val cachedArtwork = remember(track.uri) {
-        MetadataLoader.getCachedArtwork(track.uri, maxDimPx = 512, includePalette = true)
-    }
-    var artwork by remember(track.uri) {
-        mutableStateOf(cachedArtwork)
-    }
-    LaunchedEffect(track.uri) {
-        if (artwork == null) {
-            artwork = MetadataLoader.loadArtwork(context, track.uri, maxDimPx = 512, includePalette = true)
-        }
-    }
     val lyricsData by produceState<LyricsData>(initialValue = LyricsData.None, key1 = track.uri) {
         value = MetadataLoader.loadLyrics(context, track.uri)
     }
@@ -3334,24 +3189,7 @@ private fun FullPlayerOverlay(
         label = "artBreathScale"
     )
 
-    val palette = artwork?.palette?.takeIf { it.isNotEmpty() }
-        ?: listOf(Color(0xFF14141C), Color(0xFF101015), Color(0xFF0B0B10))
-    val bgTop by animateColorAsState(palette[0], tween(750), label = "fullBgTop")
-    val bgMid by animateColorAsState(palette.getOrElse(1) { palette[0] }, tween(750), label = "fullBgMid")
-    val bgEnd by animateColorAsState(palette.getOrElse(2) { palette[0] }, tween(750), label = "fullBgEnd")
-    val infiniteTransition = rememberInfiniteTransition(label = "nowPlayingOrbs")
-    val orbPhase by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(18000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "orbDrift"
-    )
-    val orbBreath by infiniteTransition.animateFloat(
-        initialValue = 0.72f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(7000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "orbBreath"
-    )
+    val fullBackgroundBrush = remember { Brush.linearGradient(listOf(Color(0xFF141414), Color(0xFF080808), Color.Black)) }
 
     val subtitleText = if (track.album.isNotBlank()) {
         "${track.artist} - ${track.album}"
@@ -3361,49 +3199,8 @@ private fun FullPlayerOverlay(
 
     val glassStyle = LocalGlassStyle.current
     val clearTextShadow = rememberClearTextShadow(glassStyle)
-    val playerBackdropState = rememberGlassBackdropState()
 
-    Box(
-        modifier = Modifier.fillMaxSize()
-    ) {
-        // Dedicated ambient background layer captured by playerBackdropState (no seekbar/timer inside).
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .glassBackdropSource(playerBackdropState)
-                .drawBehind {
-                    drawRect(Color.Black)
-                    drawRect(
-                        Brush.linearGradient(
-                            colors = listOf(bgTop, bgMid, bgEnd),
-                            start = Offset.Zero,
-                            end = Offset(size.width, size.height)
-                        ),
-                        alpha = 0.34f
-                    )
-                    val phase = orbPhase
-                    val breath = orbBreath
-                    val radius = size.width * (0.46f + 0.05f * breath)
-                    val points = listOf(
-                        Offset(size.width * (0.18f + 0.16f * phase), size.height * (0.22f + 0.08f * (1f - phase))),
-                        Offset(size.width * (0.80f - 0.12f * phase), size.height * (0.52f + 0.08f * phase)),
-                        Offset(size.width * (0.40f + 0.12f * phase), size.height * (0.88f - 0.08f * phase))
-                    )
-                    listOf(bgTop, bgMid, bgEnd).forEachIndexed { index, color ->
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(color.copy(alpha = 0.24f * breath), color.copy(alpha = 0.08f), Color.Transparent),
-                                center = points[index],
-                                radius = radius
-                            ),
-                            radius = radius,
-                            center = points[index]
-                        )
-                    }
-                }
-        )
-
-        CompositionLocalProvider(LocalGlassBackdropState provides playerBackdropState) {
+    Box(Modifier.fillMaxSize().background(fullBackgroundBrush)) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -3415,17 +3212,19 @@ private fun FullPlayerOverlay(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .then(dragHandleModifier),
+                    .then(dragHandleModifier)
+                    .graphicsLayer {
+                        val p = expandProgress.value.coerceIn(0f, 1f)
+                        alpha = ((p - 0.45f) / 0.25f).coerceIn(0f, 1f)
+                    },
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Box(
-                    modifier = Modifier
-                        .width(42.dp)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.34f))
-                )
-                Spacer(Modifier.height(12.dp))
+                    modifier = Modifier.fillMaxWidth().height(16.dp),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    Box(Modifier.width(42.dp).height(4.dp).background(Color.White.copy(alpha = 0.34f), CircleShape))
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -3436,7 +3235,7 @@ private fun FullPlayerOverlay(
                         modifier = Modifier
                             .size(40.dp)
                             .liquidClickable(interactionSource = closeInteraction, shape = CircleShape, type = LiquidType.ICON, onClick = onClose)
-                            .experimentalGlassBackdrop(style = glassStyle, shape = CircleShape, cornerRadius = 999.dp)
+                            .liquidGlassPill(CircleShape, false)
                             .clearGlassIconScrim(glassStyle, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
@@ -3459,9 +3258,9 @@ private fun FullPlayerOverlay(
                                     interactionSource = lyricsInteraction,
                                     shape = CircleShape,
                                     type = LiquidType.ICON,
-                                    onClick = { showLyrics = !showLyrics }
+                                    onClick = onToggleLyrics
                                 )
-                                .experimentalGlassBackdrop(style = glassStyle, shape = CircleShape, cornerRadius = 999.dp)
+                                .liquidGlassPill(CircleShape, false)
                                 .background(if (showLyrics) AccentSky.copy(alpha = 0.18f) else Color.Transparent, CircleShape)
                                 .clearGlassIconScrim(glassStyle, CircleShape),
                             contentAlignment = Alignment.Center
@@ -3479,7 +3278,7 @@ private fun FullPlayerOverlay(
                             modifier = Modifier
                                 .size(40.dp)
                                 .liquidClickable(interactionSource = queueInteraction, shape = CircleShape, type = LiquidType.ICON, onClick = onOpenQueue)
-                                .experimentalGlassBackdrop(style = glassStyle, shape = CircleShape, cornerRadius = 999.dp)
+                                .liquidGlassPill(CircleShape, false)
                                 .clearGlassIconScrim(glassStyle, CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
@@ -3503,7 +3302,7 @@ private fun FullPlayerOverlay(
                                         type = LiquidType.ICON,
                                         onClick = { moreMenuExpanded = true }
                                     )
-                                    .experimentalGlassBackdrop(style = glassStyle, shape = CircleShape, cornerRadius = 999.dp)
+                                    .liquidGlassPill(CircleShape, false)
                                     .clearGlassIconScrim(glassStyle, CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -3518,7 +3317,8 @@ private fun FullPlayerOverlay(
                                 expanded = moreMenuExpanded,
                                 onDismissRequest = { moreMenuExpanded = false },
                                 offset = DpOffset(x = 0.dp, y = 6.dp),
-                                containerColor = Color(0xF015151C),
+                                modifier = Modifier.liquidGlassPanel(RoundedCornerShape(16.dp), elevated = true),
+                                containerColor = Color.Transparent,
                                 shape = RoundedCornerShape(16.dp)
                             ) {
                                 DropdownMenuItem(
@@ -3588,10 +3388,10 @@ private fun FullPlayerOverlay(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .liquidGlass(
-                        shape = LiquidCardShape,
-                        tintColor = if (hasArtwork) ambientColor else null
-                    )
+                    .graphicsLayer {
+                        alpha = ((expandProgress.value - 0.48f) / 0.24f).coerceIn(0f, 1f)
+                    }
+                    .liquidGlassPanel(LiquidCardShape)
                     .padding(horizontal = 22.dp, vertical = 18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -3623,14 +3423,14 @@ private fun FullPlayerOverlay(
                         modifier = Modifier
                             .size(38.dp)
                             .liquidClickable(interactionSource = heartInteraction, shape = CircleShape, type = LiquidType.ICON, enableHaptic = true, onClick = onToggleLike)
-                            .experimentalGlassBackdrop(style = glassStyle, shape = CircleShape, cornerRadius = 999.dp)
+                            .liquidGlassPill(CircleShape, false)
                             .clearGlassIconScrim(glassStyle, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = if (track.liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                             contentDescription = "Like",
-                            tint = if (track.liked) Color(0xFFFB7185) else Color.White,
+                            tint = Color.White,
                             modifier = Modifier.size(19.dp)
                         )
                     }
@@ -3663,7 +3463,7 @@ private fun FullPlayerOverlay(
                 ) {
                     Box(
                         modifier = Modifier
-                            .experimentalGlassBackdrop(style = glassStyle, shape = PillShape, cornerRadius = 999.dp)
+                            .liquidGlassPill(PillShape, false)
                             .padding(horizontal = 14.dp, vertical = 5.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -3735,7 +3535,7 @@ private fun FullPlayerOverlay(
                         modifier = Modifier
                             .size(44.dp)
                             .liquidClickable(interactionSource = prevInteraction, shape = CircleShape, type = LiquidType.ICON, enableHaptic = true, onClick = onPrevious)
-                            .experimentalGlassBackdrop(style = glassStyle, shape = CircleShape, cornerRadius = 999.dp)
+                            .liquidGlassPill(CircleShape, false)
                             .clearGlassIconScrim(glassStyle, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
@@ -3753,7 +3553,7 @@ private fun FullPlayerOverlay(
                             .size(66.dp)
                             .liquidClickable(interactionSource = playInteraction, shape = CircleShape, type = LiquidType.ICON, enableHaptic = true, onClick = onTogglePlay)
                             .graphicsLayer { translationY = 1.5.dp.toPx() }
-                            .experimentalGlassBackdrop(style = glassStyle, shape = CircleShape, cornerRadius = 999.dp)
+                            .liquidGlassPill(CircleShape, false)
                             .background(Color.White.copy(alpha = if (glassStyle == GlassStyle.LIQUID || glassStyle == GlassStyle.CLEAR) 0.10f else 0.16f), CircleShape)
                             .clearGlassIconScrim(glassStyle, CircleShape),
                         contentAlignment = Alignment.Center
@@ -3770,7 +3570,7 @@ private fun FullPlayerOverlay(
                         modifier = Modifier
                             .size(44.dp)
                             .liquidClickable(interactionSource = nextInteraction, shape = CircleShape, type = LiquidType.ICON, enableHaptic = true, onClick = onNext)
-                            .experimentalGlassBackdrop(style = glassStyle, shape = CircleShape, cornerRadius = 999.dp)
+                            .liquidGlassPill(CircleShape, false)
                             .clearGlassIconScrim(glassStyle, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
@@ -3802,7 +3602,6 @@ private fun FullPlayerOverlay(
             }
 
             Spacer(Modifier.height(6.dp))
-        }
         }
     }
 }
@@ -3863,10 +3662,10 @@ private fun LiquidGlassSeekBar(
             label = "thumbRadiusAnim"
         )
 
+        val rimStroke = with(LocalDensity.current) { remember(this) { Stroke(width = 1.2.dp.toPx()) } }
         Canvas(modifier = Modifier.fillMaxSize()) {
             val trackHeightPx = animatedTrackHeight.toPx()
             val thumbRadiusPx = animatedThumbRadius.toPx()
-            val rimStrokePx = 1.2.dp.toPx()
             val usableWidth = (size.width - thumbRadiusPx * 2f).coerceAtLeast(1f)
             val trackTop = (size.height - trackHeightPx) / 2f
             val corner = CornerRadius(trackHeightPx / 2f, trackHeightPx / 2f)
@@ -3881,11 +3680,7 @@ private fun LiquidGlassSeekBar(
             val filledWidth = usableWidth * clamped
             if (filledWidth > 0.5f) {
                 drawRoundRect(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(Color.White.copy(alpha = 0.90f), Color.White.copy(alpha = 0.70f)),
-                        startX = thumbRadiusPx,
-                        endX = thumbRadiusPx + usableWidth
-                    ),
+                    color = Color.White.copy(alpha = 0.90f),
                     topLeft = Offset(thumbRadiusPx, trackTop),
                     size = Size(filledWidth, trackHeightPx),
                     cornerRadius = corner
@@ -3899,18 +3694,10 @@ private fun LiquidGlassSeekBar(
                 center = thumbCenter
             )
             drawCircle(
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.95f),
-                        Color.White.copy(alpha = 0.35f),
-                        Color.White.copy(alpha = 0.85f)
-                    ),
-                    start = Offset(thumbCenter.x - thumbRadiusPx, thumbCenter.y - thumbRadiusPx),
-                    end = Offset(thumbCenter.x + thumbRadiusPx, thumbCenter.y + thumbRadiusPx)
-                ),
-                radius = thumbRadiusPx - rimStrokePx / 2f,
+                color = Color.White.copy(alpha = 0.85f),
+                radius = thumbRadiusPx - rimStroke.width / 2f,
                 center = thumbCenter,
-                style = Stroke(width = rimStrokePx)
+                style = rimStroke
             )
         }
     }
@@ -3928,7 +3715,7 @@ private fun FullPlayerLyricsView(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .liquidGlass(shape = LiquidCardShape),
+                    .liquidGlassPanel(LiquidCardShape),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
@@ -3956,7 +3743,7 @@ private fun FullPlayerLyricsView(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .liquidGlass(shape = LiquidCardShape),
+                    .liquidGlassPanel(LiquidCardShape),
                 contentPadding = PaddingValues(horizontal = 22.dp, vertical = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -3991,7 +3778,7 @@ private fun FullPlayerLyricsView(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .liquidGlass(shape = LiquidCardShape),
+                    .liquidGlassPanel(LiquidCardShape),
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 48.dp),
                 verticalArrangement = Arrangement.spacedBy(22.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -4135,18 +3922,22 @@ private fun QueueSheetOverlay(
     onRemoveItem: (Int) -> Unit,
     onClearUpNext: () -> Unit
 ) {
-    val backdropAlpha by animateFloatAsState(
+    val backdropAlpha = animateFloatAsState(
         targetValue = if (visible) 0.70f else 0f,
         animationSpec = IosSpring,
         label = "queueBackdrop"
     )
 
-    if (visible || backdropAlpha > 0.01f) {
+    val showBackdrop by remember { derivedStateOf { backdropAlpha.value > 0.01f } }
+    if (visible || showBackdrop) {
         val dismissInteraction = remember { MutableInteractionSource() }
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = backdropAlpha))
+                .drawWithContent {
+                    drawRect(Color.Black, alpha = backdropAlpha.value.coerceIn(0f, 1f))
+                    drawContent()
+                }
                 .then(
                     if (visible) {
                         Modifier.clickable(
@@ -4185,18 +3976,7 @@ private fun QueueSheetOverlay(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 560.dp)
-                    .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                    .background(SheetFill)
-                    .border(
-                        width = 0.75.dp,
-                        brush = Brush.linearGradient(
-                            listOf(
-                                Color.White.copy(alpha = 0.28f),
-                                Color.White.copy(alpha = 0.06f)
-                            )
-                        ),
-                        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-                    )
+                    .liquidGlassPanel(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), elevated = true)
                     .clickable(
                         interactionSource = sheetInteraction,
                         indication = null,
@@ -4245,7 +4025,7 @@ private fun QueueSheetOverlay(
                             Row(
                                 modifier = Modifier
                                     .liquidClickable(interactionSource = clearInteraction, shape = PillShape, type = LiquidType.PILL, onClick = onClearUpNext)
-                                    .glassSurface(shape = PillShape)
+                                    .liquidGlassPill(PillShape, false)
                                     .padding(horizontal = 11.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -4270,7 +4050,7 @@ private fun QueueSheetOverlay(
                             modifier = Modifier
                                 .size(34.dp)
                                 .liquidClickable(interactionSource = closeSheetInteraction, shape = PillShape, type = LiquidType.ICON, onClick = onClose)
-                                .glassSurface(PillShape),
+                                .liquidGlassPill(PillShape, false),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -4297,7 +4077,7 @@ private fun QueueSheetOverlay(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .glassSurface(RoundedCornerShape(18.dp), active = true)
+                            .liquidGlassRow(CircleShape, true)
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -4344,7 +4124,7 @@ private fun QueueSheetOverlay(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .glassSurface(RoundedCornerShape(18.dp))
+                            .liquidGlassCard(RoundedCornerShape(18.dp))
                             .padding(18.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -4378,31 +4158,34 @@ private fun QueueSheetOverlay(
                             val offsetX = remember { Animatable(0f) }
                             val scope = rememberCoroutineScope()
                             val thresholdPx = with(LocalDensity.current) { 110.dp.toPx() }
-                            val swipeProgress = (kotlin.math.abs(offsetX.value) / thresholdPx).coerceIn(0f, 1f)
+                            val swipeDirection by remember(thresholdPx) {
+                                derivedStateOf { if (kotlin.math.abs(offsetX.value) <= 1f) 0 else offsetX.value.compareTo(0f) }
+                            }
 
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .animateItem()
-                                    .zIndex(if (isBeingDragged || kotlin.math.abs(offsetX.value) > 1f) 2f else 1f)
+                                    .zIndex(if (isBeingDragged || swipeDirection != 0) 2f else 1f)
                             ) {
-                                if (kotlin.math.abs(offsetX.value) > 1f) {
+                                if (swipeDirection != 0) {
                                     Box(
                                         modifier = Modifier
                                             .matchParentSize()
                                             .clip(RoundedCornerShape(16.dp))
                                             .background(Color.Transparent)
                                             .padding(horizontal = 16.dp),
-                                        contentAlignment = if (offsetX.value > 0f) Alignment.CenterStart else Alignment.CenterEnd
+                                        contentAlignment = if (swipeDirection > 0) Alignment.CenterStart else Alignment.CenterEnd
                                     ) {
                                         Row(
                                             modifier = Modifier
                                                 .graphicsLayer {
-                                                    scaleX = (0.7f + 0.3f * swipeProgress).coerceIn(0.7f, 1f)
+                                                    val swipeProgress = (kotlin.math.abs(offsetX.value) / thresholdPx).coerceIn(0f, 1f)
+                                                    scaleX = 0.7f + 0.3f * swipeProgress
                                                     scaleY = (0.7f + 0.3f * swipeProgress).coerceIn(0.7f, 1f)
                                                     alpha = swipeProgress.coerceIn(0f, 1f)
                                                 }
-                                                .glassSurface(shape = RoundedCornerShape(16.dp), active = true)
+                                                .liquidGlassRow(CircleShape, true)
                                                 .padding(horizontal = 14.dp, vertical = 8.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -4461,7 +4244,7 @@ private fun QueueSheetOverlay(
                                             shadowElevation = if (isBeingDragged) 12.dp.toPx() else 0f
                                         }
                                         .liquidClickable(interactionSource = queueRowInteraction, shape = RoundedCornerShape(16.dp), type = LiquidType.ROW, onClick = { onSelectIndex(actualIndex) })
-                                        .glassSurface(RoundedCornerShape(16.dp), active = isBeingDragged)
+                                        .liquidGlassRow(CircleShape, isBeingDragged)
                                         .padding(start = 10.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -4572,7 +4355,7 @@ private fun EmptyStateCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .glassSurface()
+            .liquidGlassCard(CardShape)
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp)

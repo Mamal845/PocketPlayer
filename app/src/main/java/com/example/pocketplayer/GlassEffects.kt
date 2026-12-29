@@ -58,6 +58,8 @@ import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -199,12 +201,49 @@ private val LiquidRimBrush = Brush.verticalGradient(
     )
 )
 
-private val GlassPickerAccent = Color(0xFF7DD3FC)
-private val GlassPickerSurface = Color(0xF0111117)
-private val GlassPickerBorder = Color.White.copy(alpha = 0.22f)
-private val GlassSettingsButtonFill = Color(0xD9121218)
-private val GlassSettingsButtonRim = Color.White.copy(alpha = 0.24f)
+private val GlassPickerAccent = Color.White
 private val GlassClearIconScrim = Color.Black.copy(alpha = 0.12f)
+
+private val LiquidGlassCardFill = Color(0xB8101014)
+private val LiquidGlassPanelFill = Color(0xCC0E0E12)
+private val LiquidGlassPanelElevatedFill = Color(0xDA121216)
+private val LiquidGlassRowFill = Color.White.copy(alpha = 0.055f)
+private val LiquidGlassRowActiveFill = Color.White.copy(alpha = 0.12f)
+private val LiquidGlassCardRim = Brush.verticalGradient(
+    listOf(Color.White.copy(alpha = 0.32f), Color.White.copy(alpha = 0.08f), Color.White.copy(alpha = 0.20f))
+)
+private val LiquidGlassRowRim = Color.White.copy(alpha = 0.18f)
+private val LiquidGlassRowActiveRim = Color.White.copy(alpha = 0.32f)
+private val LiquidGlassPanelRim = Brush.verticalGradient(
+    listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.08f), Color.White.copy(alpha = 0.16f))
+)
+private val LiquidGlassPillFill = Color.White.copy(alpha = 0.08f)
+private val LiquidGlassPillSelectedFill = Color.White.copy(alpha = 0.16f)
+private val LiquidGlassPillRim = Color.White.copy(alpha = 0.18f)
+private val LiquidGlassPillSelectedRim = Color.White.copy(alpha = 0.34f)
+private val LiquidGlassInputFill = Color.White.copy(alpha = 0.035f)
+private val LiquidGlassInputRim = Color.White.copy(alpha = 0.20f)
+
+internal fun Modifier.liquidGlassCard(shape: Shape): Modifier =
+    clip(shape).background(LiquidGlassCardFill).border(0.8.dp, LiquidGlassCardRim, shape)
+
+internal fun Modifier.liquidGlassRow(shape: Shape, isActive: Boolean): Modifier =
+    clip(shape)
+        .background(if (isActive) LiquidGlassRowActiveFill else LiquidGlassRowFill)
+        .border(if (isActive) 0.9.dp else 0.7.dp, if (isActive) LiquidGlassRowActiveRim else LiquidGlassRowRim, shape)
+
+internal fun Modifier.liquidGlassPill(shape: Shape, isSelected: Boolean): Modifier =
+    clip(shape)
+        .background(if (isSelected) LiquidGlassPillSelectedFill else LiquidGlassPillFill)
+        .border(0.75.dp, if (isSelected) LiquidGlassPillSelectedRim else LiquidGlassPillRim, shape)
+
+internal fun Modifier.liquidGlassInput(shape: Shape): Modifier =
+    clip(shape).background(LiquidGlassInputFill).border(0.75.dp, LiquidGlassInputRim, shape)
+
+internal fun Modifier.liquidGlassPanel(shape: Shape, elevated: Boolean = false): Modifier =
+    clip(shape)
+        .background(if (elevated) LiquidGlassPanelElevatedFill else LiquidGlassPanelFill)
+        .border(0.8.dp, LiquidGlassPanelRim, shape)
 
 private const val MAX_BLUR_BLEED_PX = 120
 private const val BLUR_SATURATION_FACTOR = 1.18f
@@ -561,33 +600,17 @@ internal fun Modifier.experimentalGlassBackdrop(
         with(density) { cornerRadius.toPx() }
     }
 
-    // Apply rounded-rect/capsule clip AFTER RenderEffect is computed inside localBackdropLayer.
-    this
-        .clip(shape)
-        .onGloballyPositioned { coords ->
-            val rootOffset = coords.positionInRoot()
-            if (rootOffset != targetHolder.rootOffset) {
-                targetHolder.rootOffset = rootOffset
-                targetLayoutVersion.intValue++
-            }
+    fun updateEffect(w: Int, h: Int) {
+        if (w <= 0 || h <= 0) return
+        val safeCornerPx = minOf(requestedCornerPx, w * 0.5f, h * 0.5f).coerceAtLeast(0f)
+        val sizeIndependent = style == GlassStyle.FROSTED || style == GlassStyle.BLUR
+        if (sizeIndependent && effectCache.style == style && effectCache.densityValue == density.density) {
+            effectCache.widthPx = w
+            effectCache.heightPx = h
+            return
         }
-        .drawWithContent {
-            // Read versions only in draw phase so coordinate alignment never triggers recomposition.
-            val sourceVersion = backdropState?.layoutVersion?.intValue ?: 0
-            val localVersion = targetLayoutVersion.intValue
-            @Suppress("UNUSED_EXPRESSION")
-            sourceVersion + localVersion
 
-            val w = size.width.toInt()
-            val h = size.height.toInt()
-            if (w <= 0 || h <= 0) {
-                drawContent()
-                return@drawWithContent
-            }
-
-            val safeCornerPx = minOf(requestedCornerPx, size.width * 0.5f, size.height * 0.5f)
-                .coerceAtLeast(0f)
-
+        run {
             val needsCacheUpdate = effectCache.style != style ||
                 effectCache.widthPx != w ||
                 effectCache.heightPx != h ||
@@ -666,6 +689,34 @@ internal fun Modifier.experimentalGlassBackdrop(
                 }
             }
 
+        }
+    }
+
+    SideEffect { updateEffect(effectCache.widthPx, effectCache.heightPx) }
+    this
+        .clip(shape)
+        .onSizeChanged { updateEffect(it.width, it.height) }
+        .onGloballyPositioned { coords ->
+            val rootOffset = coords.positionInRoot()
+            if (rootOffset != targetHolder.rootOffset) {
+                targetHolder.rootOffset = rootOffset
+                targetLayoutVersion.intValue++
+            }
+        }
+        .drawWithContent {
+            // Observe geometry changes without invalidating composition.
+            val sourceVersion = backdropState?.layoutVersion?.intValue ?: 0
+            val localVersion = targetLayoutVersion.intValue
+            @Suppress("UNUSED_EXPRESSION")
+            sourceVersion + localVersion
+            val w = size.width.toInt()
+            val h = size.height.toInt()
+            if (w <= 0 || h <= 0) {
+                drawContent()
+                return@drawWithContent
+            }
+            val safeCornerPx = minOf(requestedCornerPx, size.width * 0.5f, size.height * 0.5f)
+                .coerceAtLeast(0f)
             val srcLayer = backdropState?.backdropLayer
             val srcSize = srcLayer?.size ?: IntSize.Zero
             if (backdropState != null &&
@@ -840,9 +891,7 @@ internal fun GlassStyleSettingsButton(
                     type = LiquidType.ICON,
                     onClick = onClick
                 )
-                .clip(CircleShape)
-                .background(GlassSettingsButtonFill)
-                .border(0.75.dp, GlassSettingsButtonRim, CircleShape),
+                .liquidGlassPanel(CircleShape, elevated = true),
             contentAlignment = Alignment.Center
         ) {
             Icon(
@@ -887,9 +936,7 @@ internal fun GlassStylePickerOverlay(
                     .navigationBarsPadding()
                     .padding(horizontal = 16.dp)
                     .padding(bottom = bottomOffset)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(GlassPickerSurface)
-                    .border(0.8.dp, GlassPickerBorder, RoundedCornerShape(22.dp))
+                    .liquidGlassPanel(RoundedCornerShape(22.dp), elevated = true)
                     .clickable(
                         interactionSource = cardInteraction,
                         indication = null,
@@ -958,16 +1005,6 @@ internal fun GlassStylePickerOverlay(
                 ) {
                     GlassStyle.entries.forEach { option ->
                         val selected = option == selectedStyle
-                        val chipBg by animateColorAsState(
-                            targetValue = if (selected) GlassPickerAccent.copy(alpha = 0.22f) else Color.Transparent,
-                            animationSpec = tween(160),
-                            label = "glassChipBg_${option.name}"
-                        )
-                        val chipBorder by animateColorAsState(
-                            targetValue = if (selected) GlassPickerAccent.copy(alpha = 0.55f) else Color.Transparent,
-                            animationSpec = tween(160),
-                            label = "glassChipBorder_${option.name}"
-                        )
                         val labelColor by animateColorAsState(
                             targetValue = if (selected) GlassPickerAccent else Color.White.copy(alpha = 0.72f),
                             animationSpec = tween(160),
@@ -981,9 +1018,7 @@ internal fun GlassStylePickerOverlay(
                                     type = LiquidType.PILL,
                                     onClick = { onSelect(option) }
                                 )
-                                .clip(CircleShape)
-                                .background(chipBg)
-                                .border(0.75.dp, chipBorder, CircleShape)
+                                .liquidGlassPill(CircleShape, isSelected = selected)
                                 .padding(horizontal = 4.dp, vertical = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {

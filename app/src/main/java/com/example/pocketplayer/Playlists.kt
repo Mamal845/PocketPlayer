@@ -2,7 +2,6 @@ package com.example.pocketplayer
 
 import android.content.Context
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -71,11 +70,8 @@ internal fun AudioTrack.playlistKey(): String = uri.toString()
 private const val PLAYLISTS_PREFS = "pocketplayer_playlists"
 private const val KEY_PLAYLISTS = "user_playlists_json"
 
-private val PlaylistSurface = Color(0xFF101015)
-private val PlaylistSurfaceElevated = Color(0xFF171720)
-private val PlaylistBorder = Color.White.copy(alpha = 0.14f)
-private val PlaylistAccent = Color(0xFF7DD3FC)
-private val PlaylistDanger = Color(0xFFFB7185)
+private val PlaylistAccent = Color.White
+private val PlaylistDanger = Color.White
 private val PlaylistCardShape = RoundedCornerShape(18.dp)
 private val PlaylistDialogShape = RoundedCornerShape(24.dp)
 
@@ -206,9 +202,7 @@ internal fun PlaylistNameDialog(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(PlaylistDialogShape)
-                .background(PlaylistSurface)
-                .border(0.9.dp, PlaylistBorder, PlaylistDialogShape)
+                .liquidGlassPanel(PlaylistDialogShape)
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -232,14 +226,14 @@ internal fun PlaylistNameDialog(
                 shape = RoundedCornerShape(14.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = PlaylistAccent,
-                    unfocusedBorderColor = Color.White.copy(alpha = 0.18f),
+                    unfocusedBorderColor = Color.Transparent,
                     focusedTextColor = Color.White,
                     unfocusedTextColor = Color.White,
                     cursorColor = PlaylistAccent,
-                    focusedContainerColor = Color.White.copy(alpha = 0.04f),
-                    unfocusedContainerColor = Color.White.copy(alpha = 0.03f)
+                    focusedContainerColor = Color.Transparent,
+                    unfocusedContainerColor = Color.Transparent
                 ),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().liquidGlassInput(RoundedCornerShape(14.dp))
             )
 
             Row(
@@ -254,11 +248,12 @@ internal fun PlaylistNameDialog(
                 Button(
                     onClick = { onConfirm(trimmed) },
                     enabled = canSave,
-                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.liquidGlassPill(CircleShape, isSelected = canSave),
+                    shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = PlaylistAccent,
-                        contentColor = Color.Black,
-                        disabledContainerColor = Color.White.copy(alpha = 0.12f),
+                        containerColor = Color.Transparent,
+                        contentColor = Color.White,
+                        disabledContainerColor = Color.Transparent,
                         disabledContentColor = Color.White.copy(alpha = 0.35f)
                     )
                 ) {
@@ -279,9 +274,7 @@ internal fun DeletePlaylistConfirmDialog(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(PlaylistDialogShape)
-                .background(PlaylistSurface)
-                .border(0.9.dp, PlaylistBorder, PlaylistDialogShape)
+                .liquidGlassPanel(PlaylistDialogShape)
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -307,10 +300,11 @@ internal fun DeletePlaylistConfirmDialog(
                 Spacer(Modifier.width(8.dp))
                 Button(
                     onClick = onConfirm,
-                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.liquidGlassPill(CircleShape, isSelected = true),
+                    shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = PlaylistDanger,
-                        contentColor = Color.Black
+                        containerColor = Color.Transparent,
+                        contentColor = Color.White
                     )
                 ) {
                     Text("Delete", fontWeight = FontWeight.SemiBold)
@@ -334,9 +328,7 @@ internal fun AddToPlaylistDialog(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(PlaylistDialogShape)
-                .background(PlaylistSurface)
-                .border(0.9.dp, PlaylistBorder, PlaylistDialogShape)
+                .liquidGlassPanel(PlaylistDialogShape)
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -360,13 +352,11 @@ internal fun AddToPlaylistDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .liquidClickable(
-                        shape = PlaylistCardShape,
+                        shape = CircleShape,
                         type = LiquidType.PILL,
                         onClick = onCreateNew
                     )
-                    .clip(PlaylistCardShape)
-                    .background(PlaylistAccent.copy(alpha = 0.14f))
-                    .border(0.8.dp, PlaylistAccent.copy(alpha = 0.35f), PlaylistCardShape)
+                    .liquidGlassPill(CircleShape, isSelected = true)
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -406,17 +396,11 @@ internal fun AddToPlaylistDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .liquidClickable(
-                                    shape = PlaylistCardShape,
-                                    type = LiquidType.CARD,
+                                    shape = CircleShape,
+                                    type = LiquidType.ROW,
                                     onClick = { onSelectPlaylist(playlist) }
                                 )
-                                .clip(PlaylistCardShape)
-                                .background(PlaylistSurfaceElevated)
-                                .border(
-                                    0.7.dp,
-                                    if (alreadyAdded) PlaylistAccent.copy(alpha = 0.35f) else PlaylistBorder,
-                                    PlaylistCardShape
-                                )
+                                .liquidGlassRow(CircleShape, isActive = alreadyAdded)
                                 .padding(horizontal = 14.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -489,13 +473,11 @@ internal fun PlaylistsSectionContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .liquidClickable(
-                    shape = PlaylistCardShape,
+                    shape = CircleShape,
                     type = LiquidType.PILL,
                     onClick = onCreateClick
                 )
-                .clip(PlaylistCardShape)
-                .background(PlaylistAccent.copy(alpha = 0.14f))
-                .border(0.8.dp, PlaylistAccent.copy(alpha = 0.35f), PlaylistCardShape)
+                .liquidGlassPill(CircleShape, isSelected = true)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -520,9 +502,7 @@ internal fun PlaylistsSectionContent(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(PlaylistCardShape)
-                    .background(PlaylistSurface)
-                    .border(0.8.dp, PlaylistBorder, PlaylistCardShape)
+                    .liquidGlassCard(PlaylistCardShape)
                     .padding(22.dp)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -553,13 +533,11 @@ internal fun PlaylistsSectionContent(
                         modifier = Modifier
                             .fillMaxWidth()
                             .liquidClickable(
-                                shape = PlaylistCardShape,
+                                shape = CircleShape,
                                 type = LiquidType.CARD,
                                 onClick = { onOpenPlaylist(playlist) }
                             )
-                            .clip(PlaylistCardShape)
-                            .background(PlaylistSurface)
-                            .border(0.8.dp, PlaylistBorder, PlaylistCardShape)
+                            .liquidGlassRow(CircleShape, isActive = false)
                             .padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -667,9 +645,7 @@ internal fun PlaylistDetailView(
                         type = LiquidType.ICON,
                         onClick = onBack
                     )
-                    .clip(CircleShape)
-                    .background(PlaylistSurface)
-                    .border(0.8.dp, PlaylistBorder, CircleShape),
+                    .liquidGlassPill(CircleShape, isSelected = false),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -718,12 +694,11 @@ internal fun PlaylistDetailView(
             Row(
                 modifier = Modifier
                     .liquidClickable(
-                        shape = RoundedCornerShape(999.dp),
+                        shape = CircleShape,
                         type = LiquidType.PILL,
                         onClick = { onPlayAll(resolvedTracks) }
                     )
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(PlaylistAccent)
+                    .liquidGlassPill(CircleShape, isSelected = true)
                     .padding(horizontal = 18.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -731,12 +706,12 @@ internal fun PlaylistDetailView(
                 Icon(
                     imageVector = Icons.Rounded.PlayArrow,
                     contentDescription = null,
-                    tint = Color.Black,
+                    tint = Color.White,
                     modifier = Modifier.size(20.dp)
                 )
                 Text(
                     text = "Play All",
-                    color = Color.Black,
+                    color = Color.White,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold
                 )
@@ -749,9 +724,7 @@ internal fun PlaylistDetailView(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(PlaylistCardShape)
-                    .background(PlaylistSurface)
-                    .border(0.8.dp, PlaylistBorder, PlaylistCardShape)
+                    .liquidGlassCard(PlaylistCardShape)
                     .padding(22.dp)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -782,19 +755,11 @@ internal fun PlaylistDetailView(
                         modifier = Modifier
                             .fillMaxWidth()
                             .liquidClickable(
-                                shape = PlaylistCardShape,
+                                shape = CircleShape,
                                 type = LiquidType.ROW,
                                 onClick = { onPlayTrack(resolvedTracks, track) }
                             )
-                            .clip(PlaylistCardShape)
-                            .background(
-                                if (isActive) PlaylistAccent.copy(alpha = 0.14f) else PlaylistSurface
-                            )
-                            .border(
-                                0.8.dp,
-                                if (isActive) PlaylistAccent.copy(alpha = 0.42f) else PlaylistBorder,
-                                PlaylistCardShape
-                            )
+                            .liquidGlassRow(CircleShape, isActive = isActive)
                             .padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
