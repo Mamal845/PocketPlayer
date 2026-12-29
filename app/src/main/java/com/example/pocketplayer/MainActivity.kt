@@ -4474,13 +4474,13 @@ private fun QueueSheetOverlay(
                                                                     val idx = actualIndexRef
                                                                     val curIdx = currentQueueIndexRef
                                                                     val valid = idx != curIdx &&
-                                                                        idx in queueRef.value.indices &&
-                                                                        queueRef.value[idx].uid == entry.uid
+                                                                        idx in queueRef.indices &&
+                                                                        queueRef[idx].uid == entry.uid
                                                                     if (valid) {
                                                                         onRemoveItemRef(idx)
                                                                         delay(120)
                                                                     }
-                                                                    val stillExists = queueRef.value.any { it.uid == entry.uid }
+                                                                    val stillExists = queueRef.any { it.uid == entry.uid }
                                                                     if (!valid || stillExists) {
                                                                         isRemoving = false
                                                                         offsetX.animateTo(0f, spring(dampingRatio = 0.80f, stiffness = 420f))
