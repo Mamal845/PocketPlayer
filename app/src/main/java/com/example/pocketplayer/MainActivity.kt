@@ -245,6 +245,14 @@ private val KeepGoingScrimBrush = Brush.verticalGradient(
     startY = 60f
 )
 
+private val QuickPickFill = Color.White.copy(alpha = 0.06f)
+private val QuickPickRim = Color.White.copy(alpha = 0.16f)
+private val QuickPickActiveRim = Color.White.copy(alpha = 0.35f)
+private val QuickPickScrim = Brush.verticalGradient(
+    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.80f)),
+    startY = 90f
+)
+
 internal enum class LiquidType {
     ICON, CARD, ROW, PILL
 }
@@ -1056,7 +1064,8 @@ private fun PocketApp(player: Player?) {
             surface = Color(0xFF101015),
             primary = AccentSky,
             onPrimary = Color.Black
-        )
+        ),
+        typography = PocketTypography
     ) {
         CompositionLocalProvider(
             LocalGlassStyle provides glassStyle,
@@ -1131,7 +1140,7 @@ private fun PocketApp(player: Player?) {
                             )
                         }
 
-                        else -> LibraryTab(
+                        else -> LibraryScreen(
                             tracks = tracks,
                             playlists = playlists,
                             selectedPlaylistId = selectedPlaylistId,
@@ -1818,8 +1827,7 @@ private fun HomeTab(
         }
     }
 
-    val quickPicks = remember(tracks) { tracks.take(6) }
-    val quickRows = remember(quickPicks) { quickPicks.chunked(2) }
+    val quickPicks = remember(tracks) { tracks.take(12) }
     val keepGoingList = remember(tracks) { tracks.take(5) }
     val pickedForYou = remember(tracks) { tracks.shuffled().take(6) }
     val goTos = remember(tracks) { tracks.drop(1).take(6) }
@@ -1915,7 +1923,7 @@ private fun HomeTab(
             }
         }
 
-        // 2x3 Quick Pick Cards (Cover flush left, title right)
+        // Quick Picks — horizontal scrollable 1:1 cards ala Spotify
         item(key = "quick_pick_header", contentType = "section_header") {
             Text(
                 text = "Quick Picks",
@@ -1925,27 +1933,24 @@ private fun HomeTab(
                 modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
             )
         }
-        itemsIndexed(
-            items = quickRows,
-            key = { index, rowTracks -> "quick_row_${rowTracks.firstOrNull()?.id ?: index}" },
-            contentType = { _, _ -> "quick_pick_row" }
-        ) { _, rowTracks ->
-            Row(
+        item(key = "quick_picks_row", contentType = "quick_picks_row") {
+            LazyRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(horizontal = 18.dp)
             ) {
-                rowTracks.forEach { track ->
+                items(
+                    items = quickPicks,
+                    key = { it.id },
+                    contentType = { "quick_pick_card" }
+                ) { track ->
                     val isActive = track.id == currentTrackId
-                    QuickPickTileFlush(
+                    QuickPickGlassCard(
                         track = track,
                         isActive = isActive,
                         isPlaying = isActive && isPlaying,
-                        modifier = Modifier.weight(1f).aspectRatio(1f),
                         onClick = { onPlay(track) }
                     )
-                }
-                if (rowTracks.size == 1) {
-                    Spacer(Modifier.weight(1f))
                 }
             }
         }
@@ -2083,6 +2088,79 @@ private fun QuickPickTileFlush(
                 style = MaterialTheme.typography.labelSmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickPickGlassCard(
+    track: AudioTrack,
+    isActive: Boolean,
+    isPlaying: Boolean,
+    onClick: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val rim = if (isActive) QuickPickActiveRim else QuickPickRim
+    val rimWidth = if (isActive) 1.0.dp else 0.75.dp
+    Box(
+        modifier = Modifier
+            .size(160.dp)
+            .aspectRatio(1f)
+            .clickable(interactionSource = interactionSource, onClick = onClick)
+            .background(QuickPickFill, RoundedCornerShape(22.dp))
+            .border(rimWidth, rim, RoundedCornerShape(22.dp))
+    ) {
+        TrackArtwork(
+            uri = track.uri,
+            size = 160.dp,
+            corner = 22.dp,
+            modifier = Modifier.fillMaxSize(),
+            isActive = isActive,
+            isPlaying = isPlaying
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(QuickPickScrim)
+                .clip(RoundedCornerShape(22.dp))
+        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(10.dp)
+                .width(140.dp)
+            , verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = track.title,
+                color = Color.White,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = if (track.artist.isNotBlank()) track.artist else "Unknown Artist",
+                color = Color.White.copy(alpha = 0.6f),
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clickable(onClick = onClick)
+                .background(if (isActive) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.10f), CircleShape)
+                .border(0.75.dp, if (isActive) Color.White else Color.White.copy(alpha = 0.2f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                contentDescription = if (isPlaying) "Pause" else "Play",
+                tint = Color.White,
+                modifier = Modifier.size(18.dp)
             )
         }
     }

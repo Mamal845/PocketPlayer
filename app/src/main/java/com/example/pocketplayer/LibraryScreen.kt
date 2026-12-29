@@ -1,0 +1,828 @@
+package com.example.pocketplayer
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.GridCells
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyGridState
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyGridState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Artists
+import androidx.compose.material.icons.rounded.Album as AlbumIcon
+import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Playlist as PlaylistIcon
+import androidx.compose.material.icons.rounded.PlaylistPlay
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+internal enum class LibraryDestination {
+    ROOT, PLAYLISTS, PLAYLIST_DETAIL, SONGS, LIKED, ARTISTS, ARTIST_DETAIL, ALBUMS, ALBUM_DETAIL
+}
+
+@Composable
+internal fun LibraryScreen(
+    tracks: List<AudioTrack>,
+    playlists: List<UserPlaylist>,
+    selectedPlaylistId: String?,
+    onSelectPlaylist: (String?) -> Unit,
+    onCreatePlaylistClick: () -> Unit,
+    onRenamePlaylistClick: (UserPlaylist) -> Unit,
+    onDeletePlaylistClick: (UserPlaylist) -> Unit,
+    onRemoveTrackFromPlaylist: (String, AudioTrack) -> Unit,
+    currentTrackId: Long?,
+    isPlaying: Boolean,
+    bottomPadding: Dp,
+    listState: LazyListState,
+    onPlay: (List<AudioTrack>, AudioTrack) -> Unit,
+    onToggleLike: (AudioTrack) -> Unit,
+    onPlayNext: (AudioTrack) -> Unit,
+    onAddToQueue: (AudioTrack) -> Unit
+) {
+    var destination by remember { mutableStateOf<LibraryDestination>(LibraryDestination.ROOT) }
+    var selectedPlaylist by remember { mutableStateOf<UserPlaylist?>(null) }
+
+    val selected = selectedPlaylistId?.let { id -> playlists.firstOrNull { it.id == id } } ?: selectedPlaylist
+    if (selected != null && destination == LibraryDestination.ROOT) {
+        destination = LibraryDestination.PLAYLIST_DETAIL
+    }
+
+    val gridState = rememberLazyGridState()
+    val listState2 = rememberLazyListState()
+
+    when (destination) {
+        LibraryDestination.ROOT -> LibraryRoot(
+            tracks = tracks,
+            playlists = playlists,
+            bottomPadding = bottomPadding,
+            gridState = gridState,
+            onPlaylists = { destination = LibraryDestination.PLAYLISTS },
+            onSongs = { destination = LibraryDestination.SONGS },
+            onArtists = { destination = LibraryDestination.ARTISTS },
+            onAlbums = { destination = LibraryDestination.ALBUMS },
+            onLiked = { destination = LibraryDestination.LIKED },
+            onCreatePlaylist = onCreatePlaylistClick,
+            currentTrackId = currentTrackId,
+            isPlaying = isPlaying,
+            onPlay = onPlay,
+            onToggleLike = onToggleLike,
+            onPlayNext = onPlayNext,
+            onAddToQueue = onAddToQueue
+        )
+        LibraryDestination.PLAYLISTS -> LibraryPlaylists(
+            playlists = playlists,
+            bottomPadding = bottomPadding,
+            listState = listState2,
+            onOpen = { playlist -> selectedPlaylist = playlist; onSelectPlaylist(playlist.id); destination = LibraryDestination.PLAYLIST_DETAIL },
+            onCreate = onCreatePlaylistClick,
+            onRename = onRenamePlaylistClick,
+            onDelete = onDeletePlaylistClick,
+            onRemoveTrack = { playlist, track -> onRemoveTrackFromPlaylist(playlist.id, track) },
+            currentTrackId = currentTrackId,
+            isPlaying = isPlaying,
+            onPlay = onPlay,
+            onToggleLike = onToggleLike,
+            onPlayNext = onPlayNext,
+            onAddToQueue = onAddToQueue
+        )
+        LibraryDestination.PLAYLIST_DETAIL -> if (selected != null) {
+            PlaylistDetailView(
+                playlist = selected,
+                allTracks = tracks,
+                currentTrackId = currentTrackId,
+                isPlaying = isPlaying,
+                bottomPadding = bottomPadding,
+                onBack = { selectedPlaylist = null; onSelectPlaylist(null); destination = LibraryDestination.PLAYLISTS },
+                onPlayAll = { list -> list.firstOrNull()?.let { onPlay(list, it) } },
+                onPlayTrack = { list, track -> onPlay(list, track) },
+                onRemoveTrack = { track -> onRemoveTrackFromPlaylist(selected.id, track) },
+                onRename = { onRenamePlaylistClick(selected) },
+                onDelete = { onDeletePlaylistClick(selected) }
+            )
+        } else {
+            LibraryRoot(
+                tracks = tracks,
+                playlists = playlists,
+                bottomPadding = bottomPadding,
+                gridState = gridState,
+                onPlaylists = { destination = LibraryDestination.PLAYLISTS },
+                onSongs = { destination = LibraryDestination.SONGS },
+                onArtists = { destination = LibraryDestination.ARTISTS },
+                onAlbums = { destination = LibraryDestination.ALBUMS },
+                onLiked = { destination = LibraryDestination.LIKED },
+                onCreatePlaylist = onCreatePlaylistClick,
+                currentTrackId = currentTrackId,
+                isPlaying = isPlaying,
+                onPlay = onPlay,
+                onToggleLike = onToggleLike,
+                onPlayNext = onPlayNext,
+                onAddToQueue = onAddToQueue
+            )
+        }
+        LibraryDestination.SONGS -> LibrarySongs(
+            tracks = tracks,
+            bottomPadding = bottomPadding,
+            listState = listState2,
+            currentTrackId = currentTrackId,
+            isPlaying = isPlaying,
+            onPlay = onPlay,
+            onToggleLike = onToggleLike,
+            onPlayNext = onPlayNext,
+            onAddToQueue = onAddToQueue,
+            onBack = { destination = LibraryDestination.ROOT }
+        )
+        LibraryDestination.LIKED -> LibrarySongs(
+            tracks = tracks.filter { it.liked },
+            bottomPadding = bottomPadding,
+            listState = listState2,
+            currentTrackId = currentTrackId,
+            isPlaying = isPlaying,
+            onPlay = onPlay,
+            onToggleLike = onToggleLike,
+            onPlayNext = onPlayNext,
+            onAddToQueue = onAddToQueue,
+            onBack = { destination = LibraryDestination.ROOT }
+        )
+        LibraryDestination.ARTISTS -> LibraryArtists(
+            tracks = tracks,
+            bottomPadding = bottomPadding,
+            listState = listState2,
+            currentTrackId = currentTrackId,
+            isPlaying = isPlaying,
+            onPlay = onPlay,
+            onToggleLike = onToggleLike,
+            onPlayNext = onPlayNext,
+            onAddToQueue = onAddToQueue,
+            onBack = { destination = LibraryDestination.ROOT }
+        )
+        LibraryDestination.ARTIST_DETAIL -> LibraryPlaceholder(
+            title = "Artist",
+            subtitle = "Detail artis tersusun dari pengelompokan track.",
+            onBack = { destination = LibraryDestination.ARTISTS }
+        )
+        LibraryDestination.ALBUMS -> LibraryAlbums(
+            tracks = tracks,
+            bottomPadding = bottomPadding,
+            gridState = gridState,
+            currentTrackId = currentTrackId,
+            isPlaying = isPlaying,
+            onPlay = onPlay,
+            onToggleLike = onToggleLike,
+            onPlayNext = onPlayNext,
+            onAddToQueue = onAddToQueue,
+            onBack = { destination = LibraryDestination.ROOT }
+        )
+        LibraryDestination.ALBUM_DETAIL -> LibraryPlaceholder(
+            title = "Album",
+            subtitle = "Detail album tersusun dari pengelompokan track.",
+            onBack = { destination = LibraryDestination.ALBUMS }
+        )
+    }
+}
+
+@Composable
+private fun LibraryRoot(
+    tracks: List<AudioTrack>,
+    playlists: List<UserPlaylist>,
+    bottomPadding: Dp,
+    gridState: LazyGridState,
+    onPlaylists: () -> Unit,
+    onSongs: () -> Unit,
+    onArtists: () -> Unit,
+    onAlbums: () -> Unit,
+    onLiked: () -> Unit,
+    onCreatePlaylist: () -> Unit,
+    currentTrackId: Long?,
+    isPlaying: Boolean,
+    onPlay: (List<AudioTrack>, AudioTrack) -> Unit,
+    onToggleLike: (AudioTrack) -> Unit,
+    onPlayNext: (AudioTrack) -> Unit,
+    onAddToQueue: (AudioTrack) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .padding(horizontal = 18.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Library",
+                color = Color.White,
+                style = MaterialTheme.typography.displayLarge,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.6).sp
+            )
+            Spacer(Modifier.weight(1f))
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clickable(onClick = onCreatePlaylist)
+                    .background(Color.White.copy(alpha = 0.08f), CircleShape)
+                    .border(0.75.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+                , contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "Buat playlist baru",
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+        Spacer(Modifier.height(20.dp))
+
+        LibraryGroupRow(icon = Icons.Rounded.PlaylistPlay, label = "Playlists", count = playlists.size, onClick = onPlaylists)
+        LibraryGroupRow(icon = Icons.Rounded.Artists, label = "Artists", count = tracks.map { it.artist }.distinct().size, onClick = onArtists)
+        LibraryGroupRow(icon = Icons.Rounded.Album, label = "Albums", count = tracks.map { it.album }.filter { it.isNotBlank() }.distinct().size, onClick = onAlbums)
+        LibraryGroupRow(icon = Icons.Rounded.MusicNote, label = "Songs", count = tracks.size, onClick = onSongs)
+        LibraryGroupRow(icon = Icons.Rounded.Favorite, label = "Liked", count = tracks.count { it.liked }, onClick = onLiked)
+
+        Spacer(Modifier.height(24.dp))
+
+        Text(
+            text = "Recently Added",
+            color = Color.White,
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(bottom = 10.dp)
+        )
+
+        LazyColumn(
+            state = gridState,
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = PaddingValues(bottom = bottomPadding)
+        ) {
+            val recent = tracks.reversed().take(12)
+            itemsIndexed(
+                items = recent,
+                key = { index, track -> "recent_${track.id}_$index" },
+                contentType = { _, _ -> "recent_item" }
+            ) { index, track ->
+                if (index % 2 == 0) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        LibraryGridCard(track = recent.getOrNull(index), onPlay = { onPlay(recent, track) })
+                        LibraryGridCard(track = recent.getOrNull(index + 1), onPlay = { onPlay(recent, track) })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryGroupRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    count: Int,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .background(Color.White.copy(alpha = 0.04f), RoundedCornerShape(16.dp))
+            .border(0.7.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
+            .padding(horizontal = 2.dp, vertical = 5.dp)
+        , verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier.size(34.dp).background(Color.White.copy(alpha = 0.10f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(imageVector = icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(text = label, color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.weight(1f))
+        Text(text = "$count", color = Color.White.copy(alpha = 0.5f), style = MaterialTheme.typography.labelMedium)
+        Icon(imageVector = Icons.Rounded.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.45f), modifier = Modifier.size(18.dp))
+    }
+}
+
+@Composable
+private fun LibraryGridCard(
+    track: AudioTrack?,
+    onPlay: () -> Unit
+) {
+    if (track == null) {
+        Spacer(Modifier.width(0.dp))
+        return
+    }
+    Box(
+        modifier = Modifier
+            .width(160.dp)
+            .height(160.dp)
+            .clickable(onClick = onPlay)
+            .background(Color.White.copy(alpha = 0.05f), RoundedCornerShape(18.dp))
+            .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(18.dp))
+    ) {
+        TrackArtwork(
+            uri = track.uri,
+            size = 132.dp,
+            corner = 14.dp,
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp),
+            isActive = false,
+            isPlaying = false
+        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(10.dp, 8.dp, 6.dp, 10.dp)
+                .width(144.dp)
+            , verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = track.title,
+                color = Color.White,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = if (track.artist.isNotBlank()) track.artist else "Unknown Artist",
+                color = Color.White.copy(alpha = 0.55f),
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun LibraryPlaylists(
+    playlists: List<UserPlaylist>,
+    bottomPadding: Dp,
+    listState: LazyListState,
+    onOpen: (UserPlaylist) -> Unit,
+    onCreate: () -> Unit,
+    onRename: (UserPlaylist) -> Unit,
+    onDelete: (UserPlaylist) -> Unit,
+    onRemoveTrack: (UserPlaylist, AudioTrack) -> Unit,
+    currentTrackId: Long?,
+    isPlaying: Boolean,
+    onPlay: (List<AudioTrack>, AudioTrack) -> Unit,
+    onToggleLike: (AudioTrack) -> Unit,
+    onPlayNext: (AudioTrack) -> Unit,
+    onAddToQueue: (AudioTrack) -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 18.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier.size(36.dp).clickable(onClick = { /* back handled via destination reset */ }).background(Color.White.copy(alpha = 0.08f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(imageVector = Icons.Rounded.ArrowBack, contentDescription = "Kembali", tint = Color.White, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            Text(text = "Playlists", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.weight(1f))
+            Box(
+                modifier = Modifier.size(36.dp).clickable(onClick = onCreate).background(Color.White.copy(alpha = 0.08f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(imageVector = Icons.Rounded.Add, contentDescription = "Buat playlist", tint = Color.White, modifier = Modifier.size(20.dp))
+            }
+        }
+        Spacer(Modifier.height(20.dp))
+        if (playlists.isEmpty()) {
+            Text(text = "Belum ada playlist", color = Color.White.copy(alpha = 0.5f), style = MaterialTheme.typography.bodyMedium)
+        } else {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(bottom = bottomPadding)
+            ) {
+                items(playlists, key = { it.id }, contentType = { "playlist_row" }) { playlist ->
+                    LibraryPlaylistRow(
+                        playlist = playlist,
+                        currentTrackId = currentTrackId,
+                        isPlaying = isPlaying,
+                        onOpen = onOpen,
+                        onRename = onRename,
+                        onDelete = onDelete,
+                        onRemoveTrack = { track -> onRemoveTrack(playlist, track) },
+                        onPlay = onPlay,
+                        onToggleLike = onToggleLike,
+                        onPlayNext = onPlayNext,
+                        onAddToQueue = onAddToQueue
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryPlaylistRow(
+    playlist: UserPlaylist,
+    currentTrackId: Long?,
+    isPlaying: Boolean,
+    onOpen: (UserPlaylist) -> Unit,
+    onRename: (UserPlaylist) -> Unit,
+    onDelete: (UserPlaylist) -> Unit,
+    onRemoveTrack: (AudioTrack) -> Unit,
+    onPlay: (List<AudioTrack>, AudioTrack) -> Unit,
+    onToggleLike: (AudioTrack) -> Unit,
+    onPlayNext: (AudioTrack) -> Unit,
+    onAddToQueue: (AudioTrack) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = { onOpen(playlist) })
+            .background(Color.White.copy(alpha = 0.04f), RoundedCornerShape(18.dp))
+            .border(0.7.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(18.dp))
+            .padding(12.dp)
+        , verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier.size(52.dp).background(Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(imageVector = Icons.Rounded.PlaylistPlay, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = playlist.name,
+                color = Color.White,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "${playlist.trackIds.size} lagu",
+                color = Color.White.copy(alpha = 0.55f),
+                style = MaterialTheme.typography.labelMedium
+            )
+        }
+        Spacer(Modifier.weight(1f))
+        Icon(imageVector = Icons.Rounded.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.45f), modifier = Modifier.size(18.dp))
+    }
+}
+
+@Composable
+private fun LibrarySongs(
+    tracks: List<AudioTrack>,
+    bottomPadding: Dp,
+    listState: LazyListState,
+    currentTrackId: Long?,
+    isPlaying: Boolean,
+    onPlay: (List<AudioTrack>, AudioTrack) -> Unit,
+    onToggleLike: (AudioTrack) -> Unit,
+    onPlayNext: (AudioTrack) -> Unit,
+    onAddToQueue: (AudioTrack) -> Unit,
+    onBack: () -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 18.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier.size(36.dp).clickable(onClick = onBack).background(Color.White.copy(alpha = 0.08f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(imageVector = Icons.Rounded.ArrowBack, contentDescription = "Kembali", tint = Color.White, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            Text(text = "Songs", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+        }
+        Spacer(Modifier.height(20.dp))
+        if (tracks.isEmpty()) {
+            Text(text = "Belum ada lagu", color = Color.White.copy(alpha = 0.5f), style = MaterialTheme.typography.bodyMedium)
+        } else {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(bottom = bottomPadding)
+            ) {
+                items(tracks, key = { it.id }, contentType = { "song_row" }) { track ->
+                    val isActive = track.id == currentTrackId
+                    LibrarySongRow(
+                        track = track,
+                        isActive = isActive,
+                        isPlaying = isActive && isPlaying,
+                        onPlay = { onPlay(tracks, track) },
+                        onToggleLike = { onToggleLike(track) },
+                        onPlayNext = { onPlayNext(track) },
+                        onAddToQueue = { onAddToQueue(track) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibrarySongRow(
+    track: AudioTrack,
+    isActive: Boolean,
+    isPlaying: Boolean,
+    onPlay: () -> Unit,
+    onToggleLike: () -> Unit,
+    onPlayNext: () -> Unit,
+    onAddToQueue: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onPlay)
+            .background(if (isActive) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.05f), CircleShape)
+            .border(if (isActive) 0.9.dp else 0.7.dp, Color.White.copy(alpha = if (isActive) 0.32f else 0.16f), CircleShape)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+        , verticalAlignment = Alignment.CenterVertically
+    ) {
+        TrackArtwork(uri = track.uri, size = 42.dp, corner = 12.dp, isActive = isActive, isPlaying = isPlaying)
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = track.title,
+                color = Color.White,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = if (track.artist.isNotBlank()) track.artist else "Unknown Artist",
+                color = Color.White.copy(alpha = 0.55f),
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(Modifier.weight(1f))
+        Icon(
+            imageVector = if (track.liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+            contentDescription = "Like",
+            tint = Color.White,
+            modifier = Modifier.size(22.dp).clickable(onClick = { onToggleLike() })
+        )
+    }
+}
+
+@Composable
+private fun LibraryArtists(
+    tracks: List<AudioTrack>,
+    bottomPadding: Dp,
+    listState: LazyListState,
+    currentTrackId: Long?,
+    isPlaying: Boolean,
+    onPlay: (List<AudioTrack>, AudioTrack) -> Unit,
+    onToggleLike: (AudioTrack) -> Unit,
+    onPlayNext: (AudioTrack) -> Unit,
+    onAddToQueue: (AudioTrack) -> Unit,
+    onBack: () -> Unit
+) {
+    val artists = tracks.map { it.artist }.filter { it.isNotBlank() }.distinct()
+    Column(
+        modifier = Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 18.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier.size(36.dp).clickable(onClick = onBack).background(Color.White.copy(alpha = 0.08f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(imageVector = Icons.Rounded.ArrowBack, contentDescription = "Kembali", tint = Color.White, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            Text(text = "Artists", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+        }
+        Spacer(Modifier.height(20.dp))
+        if (artists.isEmpty()) {
+            Text(text = "Belum ada artis", color = Color.White.copy(alpha = 0.5f), style = MaterialTheme.typography.bodyMedium)
+        } else {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(bottom = bottomPadding)
+            ) {
+                items(artists, key = { it }, contentType = { "artist_row" }) { artist ->
+                    val artistTracks = tracks.filter { it.artist == artist }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = { /* drill to artist detail */ })
+                            .background(Color.White.copy(alpha = 0.04f), RoundedCornerShape(18.dp))
+                            .border(0.7.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(18.dp))
+                            .padding(12.dp)
+                        , verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier.size(44.dp).background(Color.White.copy(alpha = 0.10f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(imageVector = Icons.Rounded.Artists, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = artist,
+                                color = Color.White,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${artistTracks.size} lagu",
+                                color = Color.White.copy(alpha = 0.55f),
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Icon(imageVector = Icons.Rounded.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.45f), modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryAlbums(
+    tracks: List<AudioTrack>,
+    bottomPadding: Dp,
+    gridState: LazyGridState,
+    currentTrackId: Long?,
+    isPlaying: Boolean,
+    onPlay: (List<AudioTrack>, AudioTrack) -> Unit,
+    onToggleLike: (AudioTrack) -> Unit,
+    onPlayNext: (AudioTrack) -> Unit,
+    onAddToQueue: (AudioTrack) -> Unit,
+    onBack: () -> Unit
+) {
+    val albums = tracks.map { Pair(it.album, it) }
+        .filter { it.first.isNotBlank() }
+        .groupBy { it.first }
+        .map { it.key to it.value.map { it.second }.distinctBy { it.id } }
+    Column(
+        modifier = Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 18.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier.size(36.dp).clickable(onClick = onBack).background(Color.White.copy(alpha = 0.08f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(imageVector = Icons.Rounded.ArrowBack, contentDescription = "Kembali", tint = Color.White, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            Text(text = "Albums", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+        }
+        Spacer(Modifier.height(20.dp))
+        if (albums.isEmpty()) {
+            Text(text = "Belum ada album", color = Color.White.copy(alpha = 0.5f), style = MaterialTheme.typography.bodyMedium)
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                state = gridState,
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(bottom = bottomPadding)
+            ) {
+                items(albums, key = { it.first }, contentType = { "album_item" }) { (albumName, albumTracks) ->
+                    Box(
+                        modifier = Modifier
+                            .width(160.dp)
+                            .height(200.dp)
+                            .clickable(onClick = { /* drill to album detail */ })
+                            .background(Color.White.copy(alpha = 0.05f), RoundedCornerShape(18.dp))
+                            .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(18.dp))
+                    ) {
+                        val cover = albumTracks.firstOrNull()
+                        cover?.let {
+                            TrackArtwork(
+                                uri = it.uri,
+                                size = 132.dp,
+                                corner = 14.dp,
+                                modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp),
+                                isActive = false,
+                                isPlaying = false
+                            )
+                        }
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(10.dp, 8.dp, 6.dp, 10.dp)
+                                .width(144.dp)
+                            , verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = albumName,
+                                color = Color.White,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${albumTracks.size} lagu",
+                                color = Color.White.copy(alpha = 0.55f),
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryPlaceholder(
+    title: String,
+    subtitle: String,
+    onBack: () -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 18.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier.size(36.dp).clickable(onClick = onBack).background(Color.White.copy(alpha = 0.08f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(imageVector = Icons.Rounded.ArrowBack, contentDescription = "Kembali", tint = Color.White, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            Text(text = title, color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+        }
+        Spacer(Modifier.height(24.dp))
+        Text(text = subtitle, color = Color.White.copy(alpha = 0.6f), style = MaterialTheme.typography.bodyMedium)
+    }
+}
