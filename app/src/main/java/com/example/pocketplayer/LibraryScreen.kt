@@ -11,26 +11,26 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.GridCells
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyGridState
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Artists
-import androidx.compose.material.icons.rounded.Album as AlbumIcon
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Playlist as PlaylistIcon
 import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.MusicNote
@@ -96,7 +96,7 @@ internal fun LibraryScreen(
             tracks = tracks,
             playlists = playlists,
             bottomPadding = bottomPadding,
-            gridState = gridState,
+            listState = listState2,
             onPlaylists = { destination = LibraryDestination.PLAYLISTS },
             onSongs = { destination = LibraryDestination.SONGS },
             onArtists = { destination = LibraryDestination.ARTISTS },
@@ -145,7 +145,7 @@ internal fun LibraryScreen(
                 tracks = tracks,
                 playlists = playlists,
                 bottomPadding = bottomPadding,
-                gridState = gridState,
+                listState = listState2,
                 onPlaylists = { destination = LibraryDestination.PLAYLISTS },
                 onSongs = { destination = LibraryDestination.SONGS },
                 onArtists = { destination = LibraryDestination.ARTISTS },
@@ -226,7 +226,7 @@ private fun LibraryRoot(
     tracks: List<AudioTrack>,
     playlists: List<UserPlaylist>,
     bottomPadding: Dp,
-    gridState: LazyGridState,
+    listState: LazyListState,
     onPlaylists: () -> Unit,
     onSongs: () -> Unit,
     onArtists: () -> Unit,
@@ -277,8 +277,8 @@ private fun LibraryRoot(
         Spacer(Modifier.height(20.dp))
 
         LibraryGroupRow(icon = Icons.Rounded.PlaylistPlay, label = "Playlists", count = playlists.size, onClick = onPlaylists)
-        LibraryGroupRow(icon = Icons.Rounded.Artists, label = "Artists", count = tracks.map { it.artist }.distinct().size, onClick = onArtists)
-        LibraryGroupRow(icon = Icons.Rounded.Album, label = "Albums", count = tracks.map { it.album }.filter { it.isNotBlank() }.distinct().size, onClick = onAlbums)
+        LibraryGroupRow(icon = PocketIcons.music, label = "Artists", count = tracks.map { it.artist }.distinct().size, onClick = onArtists)
+        LibraryGroupRow(icon = PocketIcons.album, label = "Albums", count = tracks.map { it.album }.filter { it.isNotBlank() }.distinct().size, onClick = onAlbums)
         LibraryGroupRow(icon = Icons.Rounded.MusicNote, label = "Songs", count = tracks.size, onClick = onSongs)
         LibraryGroupRow(icon = Icons.Rounded.Favorite, label = "Liked", count = tracks.count { it.liked }, onClick = onLiked)
 
@@ -293,7 +293,7 @@ private fun LibraryRoot(
         )
 
         LazyColumn(
-            state = gridState,
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(14.dp),
             contentPadding = PaddingValues(bottom = bottomPadding)
@@ -615,7 +615,7 @@ private fun LibrarySongRow(
         }
         Spacer(Modifier.weight(1f))
         Icon(
-            imageVector = if (track.liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+            imageVector = if (track.liked) Icons.Rounded.Favorite else PocketIcons.heartOutline,
             contentDescription = "Like",
             tint = Color.White,
             modifier = Modifier.size(22.dp).clickable(onClick = { onToggleLike() })
@@ -678,7 +678,7 @@ private fun LibraryArtists(
                             modifier = Modifier.size(44.dp).background(Color.White.copy(alpha = 0.10f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(imageVector = Icons.Rounded.Artists, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                            Icon(imageVector = PocketIcons.music, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
                         }
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -750,7 +750,7 @@ private fun LibraryAlbums(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 contentPadding = PaddingValues(bottom = bottomPadding)
             ) {
-                items(albums, key = { it.first }, contentType = { "album_item" }) { (albumName, albumTracks) ->
+                gridItems(albums, key = { it.first }, contentType = { "album_item" }) { (albumName, albumTracks) ->
                     Box(
                         modifier = Modifier
                             .width(160.dp)

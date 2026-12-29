@@ -2100,14 +2100,13 @@ private fun QuickPickGlassCard(
     isPlaying: Boolean,
     onClick: () -> Unit
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
     val rim = if (isActive) QuickPickActiveRim else QuickPickRim
     val rimWidth = if (isActive) 1.0.dp else 0.75.dp
     Box(
         modifier = Modifier
             .size(160.dp)
             .aspectRatio(1f)
-            .clickable(interactionSource = interactionSource, onClick = onClick)
+            .clickable(onClick = onClick)
             .background(QuickPickFill, RoundedCornerShape(22.dp))
             .border(rimWidth, rim, RoundedCornerShape(22.dp))
     ) {
@@ -2679,7 +2678,7 @@ private fun TrackRowCard(
 }
 
 @Composable
-private fun TrackArtwork(
+internal fun TrackArtwork(
     uri: Uri,
     size: Dp,
     corner: Dp,
