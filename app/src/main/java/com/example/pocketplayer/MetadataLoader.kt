@@ -83,7 +83,7 @@ object MetadataLoader {
         return compressThumbnailBytes(bitmap, maxDimPx, quality)
     }
 
-    suspend fun loadArtworkUrl(url: String, maxDimPx: Int = 512): ArtworkData = withContext(Dispatchers.IO) {
+    suspend fun loadArtworkUrl(url: String, maxDimPx: Int = 1024): ArtworkData = withContext(Dispatchers.IO) {
         val scheme = Uri.parse(url).scheme?.lowercase()
         if (scheme != "http" && scheme != "https") return@withContext ArtworkData(null, DefaultAmbient)
         val key = "$url#$maxDimPx"

@@ -524,6 +524,9 @@ private fun PocketApp(player: Player?) {
 
     fun openFullPlayer() {
         if (fullPlayerMounted) return
+        tab = 0
+        query = ""
+        onlineSearchState = OnlineSearchState.Idle
         miniPlayerBounds.capture()
         fullPlayerMounted = true
         fullPlayerOpen = true
@@ -542,6 +545,7 @@ private fun PocketApp(player: Player?) {
     var searchMode by remember { mutableStateOf(SearchMode.LOCAL) }
     var onlineSearchState by remember { mutableStateOf<OnlineSearchState>(OnlineSearchState.Idle) }
     var onlineSearchRetry by remember { mutableIntStateOf(0) }
+    var trendingTracks by remember { mutableStateOf(emptyList<AudioTrack>()) }
     var isPlaying by remember { mutableStateOf(player?.isPlaying == true) }
     var shuffleEnabled by remember { mutableStateOf(player?.shuffleModeEnabled == true) }
     var repeatMode by remember { mutableIntStateOf(player?.repeatMode ?: Player.REPEAT_MODE_OFF) }
@@ -1123,7 +1127,11 @@ private fun PocketApp(player: Player?) {
         }
     }
 
-    val onHomePick = remember(picker) { { picker.launch(arrayOf("audio/*")) } }
+    LaunchedEffect(Unit) {
+        val result = onlineMusicRepository.searchSongs("top music Indonesia")
+        trendingTracks = result.getOrDefault(emptyList()).take(12)
+    }
+
     val onHomePlay = remember(tracks) { { track: AudioTrack -> playFromList(tracks, track) } }
 
     MaterialTheme(
@@ -1156,11 +1164,7 @@ private fun PocketApp(player: Player?) {
                     .statusBarsPadding()
                     .padding(horizontal = 18.dp)
             ) {
-                TopHeader(
-                    trackCount = tracks.size,
-                    onScan = ::scanNow,
-                    onPick = { picker.launch(arrayOf("audio/*")) }
-                )
+                TopHeader(trackCount = tracks.size)
 
                 Spacer(Modifier.height(14.dp))
 
@@ -1176,13 +1180,13 @@ private fun PocketApp(player: Player?) {
                     when (currentTab) {
                         0 -> HomeTab(
                             tracks = tracks,
+                            trendingTracks = trendingTracks,
                             currentTrackId = currentTrackId,
                             isPlaying = isPlaying,
                             bottomPadding = listBottomPadding,
                             listState = homeListState,
-                            onScan = ::scanNow,
-                            onPick = onHomePick,
                             onOpenSettings = { glassSheetOpen = true },
+                            onPlayTrending = { track -> playFromList(trendingTracks, track) },
                             onPlay = onHomePlay,
                             onToggleLike = ::toggleLike,
                             onPlayNext = ::playNextFromQueue,
@@ -1223,6 +1227,7 @@ private fun PocketApp(player: Player?) {
                                 createAndAddTrack = null
                                 showCreatePlaylistDialog = true
                             },
+                            onOpenSettings = { glassSheetOpen = true },
                             onRenamePlaylistClick = { renameTargetPlaylist = it },
                             onDeletePlaylistClick = { deleteTargetPlaylist = it },
                             onRemoveTrackFromPlaylist = { playlistId, track ->
@@ -1392,6 +1397,8 @@ private fun PocketApp(player: Player?) {
                     glassStyle = nextStyle
                     saveGlassStyle(context, nextStyle)
                 },
+                onScan = ::scanNow,
+                onPick = { picker.launch(arrayOf("audio/*")) },
                 onDismiss = { glassSheetOpen = false }
             )
 
@@ -1751,11 +1758,7 @@ private fun FullPlayerPresentation(
 }
 
 @Composable
-private fun TopHeader(
-    trackCount: Int,
-    onScan: () -> Unit,
-    onPick: () -> Unit
-) {
+private fun TopHeader(trackCount: Int) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1853,26 +1856,14 @@ private fun HomeTab(
     isPlaying: Boolean,
     bottomPadding: Dp,
     listState: LazyListState,
-    onScan: () -> Unit,
-    onPick: () -> Unit,
+    trendingTracks: List<AudioTrack>,
     onOpenSettings: () -> Unit,
+    onPlayTrending: (AudioTrack) -> Unit,
     onPlay: (AudioTrack) -> Unit,
     onToggleLike: (AudioTrack) -> Unit,
     onPlayNext: (AudioTrack) -> Unit,
     onAddToQueue: (AudioTrack) -> Unit
 ) {
-    if (tracks.isEmpty()) {
-        EmptyStateCard(
-            title = "No music loaded yet",
-            subtitle = "Scan your device music library or pick an audio file directly.",
-            actionLabel = "Scan Library",
-            secondaryLabel = "Pick File",
-            onAction = onScan,
-            onSecondary = onPick
-        )
-        return
-    }
-
     fun currentGreeting(): String {
         val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
         return when (hour) {
@@ -1903,7 +1894,9 @@ private fun HomeTab(
         }
     }
 
-    val quickPicks = remember(tracks) { tracks.take(12) }
+    val quickPicks = remember(tracks, trendingTracks) {
+        if (trendingTracks.isNotEmpty()) trendingTracks else tracks.take(12)
+    }
     val keepGoingList = remember(tracks) { tracks.take(5) }
     val pickedForYou = remember(tracks) { tracks.shuffled().take(6) }
     val goTos = remember(tracks) { tracks.drop(1).take(6) }
@@ -2002,7 +1995,7 @@ private fun HomeTab(
         // Quick Picks — horizontal scrollable 1:1 cards ala Spotify
         item(key = "quick_pick_header", contentType = "section_header") {
             Text(
-                text = "Quick Picks",
+                text = "Sedang Banyak Didengar di Indonesia",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
@@ -2025,7 +2018,7 @@ private fun HomeTab(
                         track = track,
                         isActive = isActive,
                         isPlaying = isActive && isPlaying,
-                        onClick = { onPlay(track) }
+                        onClick = { if (trendingTracks.isNotEmpty()) onPlayTrending(track) else onPlay(track) }
                     )
                 }
             }
@@ -2801,7 +2794,7 @@ internal fun TrackArtwork(
     artworkUrl: String? = null
 ) {
     val context = LocalContext.current
-    val targetMaxDimPx = if (size <= 140.dp) 256 else 512
+    val targetMaxDimPx = if (size <= 140.dp) 512 else 1024
     val includePalette = false
     val remoteArtworkUrl = artworkUrl?.trim()?.takeIf { it.isNotEmpty() }
     val cachedArtwork = remember(uri, remoteArtworkUrl, targetMaxDimPx, includePalette) {

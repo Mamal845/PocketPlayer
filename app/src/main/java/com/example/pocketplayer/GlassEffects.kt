@@ -28,6 +28,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -910,6 +912,8 @@ internal fun GlassStylePickerOverlay(
     selectedStyle: GlassStyle,
     bottomOffset: Dp,
     onSelect: (GlassStyle) -> Unit,
+    onScan: (() -> Unit)? = null,
+    onPick: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     AnimatedVisibility(
@@ -992,6 +996,24 @@ internal fun GlassStylePickerOverlay(
                             tint = Color.White.copy(alpha = 0.85f),
                             modifier = Modifier.size(16.dp)
                         )
+                    }
+                }
+
+                if (onScan != null && onPick != null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("Scan" to (Icons.Rounded.Refresh to onScan), "Pick" to (Icons.Rounded.FolderOpen to onPick)).forEach { (label, action) ->
+                            Row(
+                                modifier = Modifier
+                                    .liquidClickable(shape = CircleShape, type = LiquidType.PILL, onClick = action.second)
+                                    .liquidGlassPill(CircleShape, false)
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(action.first, contentDescription = label, tint = Color.White, modifier = Modifier.size(15.dp))
+                                Text(label, color = Color.White, style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
                     }
                 }
 

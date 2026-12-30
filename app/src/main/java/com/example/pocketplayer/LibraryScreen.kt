@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -70,6 +71,7 @@ internal fun LibraryScreen(
     selectedPlaylistId: String?,
     onSelectPlaylist: (String?) -> Unit,
     onCreatePlaylistClick: () -> Unit,
+    onOpenSettings: () -> Unit,
     onRenamePlaylistClick: (UserPlaylist) -> Unit,
     onDeletePlaylistClick: (UserPlaylist) -> Unit,
     onRemoveTrackFromPlaylist: (String, AudioTrack) -> Unit,
@@ -117,6 +119,7 @@ internal fun LibraryScreen(
             onAlbums = { destination = LibraryDestination.ALBUMS },
             onLiked = { destination = LibraryDestination.LIKED },
             onCreatePlaylist = onCreatePlaylistClick,
+            onOpenSettings = onOpenSettings,
             currentTrackId = currentTrackId,
             isPlaying = isPlaying,
             onPlay = onPlay,
@@ -167,6 +170,7 @@ internal fun LibraryScreen(
                 onAlbums = { destination = LibraryDestination.ALBUMS },
                 onLiked = { destination = LibraryDestination.LIKED },
                 onCreatePlaylist = onCreatePlaylistClick,
+                onOpenSettings = onOpenSettings,
                 currentTrackId = currentTrackId,
                 isPlaying = isPlaying,
                 onPlay = onPlay,
@@ -266,6 +270,7 @@ private fun LibraryRoot(
     onAlbums: () -> Unit,
     onLiked: () -> Unit,
     onCreatePlaylist: () -> Unit,
+    onOpenSettings: () -> Unit,
     currentTrackId: String?,
     isPlaying: Boolean,
     onPlay: (List<AudioTrack>, AudioTrack) -> Unit,
@@ -297,19 +302,12 @@ private fun LibraryRoot(
                     letterSpacing = (-0.6).sp
                 )
                 Spacer(Modifier.weight(1f))
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clickable(onClick = onCreatePlaylist)
-                        .background(Color.White.copy(alpha = 0.08f), CircleShape)
-                        .border(0.75.dp, Color.White.copy(alpha = 0.18f), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
+                IconButton(onClick = onOpenSettings) {
                     Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = "Buat playlist baru",
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = "Settings",
                         tint = Color.White,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             }
