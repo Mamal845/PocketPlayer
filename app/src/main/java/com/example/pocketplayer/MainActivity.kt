@@ -994,7 +994,7 @@ private fun PocketApp(player: Player?) {
 
     var isScrollingDown by remember { mutableStateOf(false) }
 
-    val deadzonePx = with(LocalDensity.current) { 30.dp.roundToPx() }.coerceAtLeast(1)
+    val deadzonePx = with(LocalDensity.current) { 8.dp.roundToPx() }.coerceAtLeast(1)
     LaunchedEffect(activeScrollState, deadzonePx) {
         var previous = activeScrollState.layoutInfo.visibleItemsInfo
         var directionOffset = 0
