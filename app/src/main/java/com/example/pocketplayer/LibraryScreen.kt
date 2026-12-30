@@ -84,6 +84,8 @@ internal fun LibraryScreen(
 ) {
     var destination by remember { mutableStateOf<LibraryDestination>(LibraryDestination.ROOT) }
     var selectedPlaylist by remember { mutableStateOf<UserPlaylist?>(null) }
+    var selectedArtist by remember { mutableStateOf<String?>(null) }
+    var selectedAlbum by remember { mutableStateOf<String?>(null) }
 
     val selected = selectedPlaylistId?.let { id -> playlists.firstOrNull { it.id == id } } ?: selectedPlaylist
     if (selected != null && destination == LibraryDestination.ROOT) {
@@ -94,6 +96,8 @@ internal fun LibraryScreen(
     val listState2 = rememberLazyListState()
     val returnToLibraryRoot = {
         selectedPlaylist = null
+        selectedArtist = null
+        selectedAlbum = null
         onSelectPlaylist(null)
         destination = LibraryDestination.ROOT
     }
@@ -205,11 +209,20 @@ internal fun LibraryScreen(
             onToggleLike = onToggleLike,
             onPlayNext = onPlayNext,
             onAddToQueue = onAddToQueue,
-            onBack = { destination = LibraryDestination.ROOT }
+            onBack = { destination = LibraryDestination.ROOT },
+            onSelectArtist = { selectedArtist = it; destination = LibraryDestination.ARTIST_DETAIL }
         )
-        LibraryDestination.ARTIST_DETAIL -> LibraryPlaceholder(
-            title = "Artist",
-            subtitle = "Detail artis tersusun dari pengelompokan track.",
+        LibraryDestination.ARTIST_DETAIL -> LibrarySongs(
+            tracks = tracks.filter { it.artist == selectedArtist },
+            title = selectedArtist ?: "Artist",
+            bottomPadding = bottomPadding,
+            listState = listState2,
+            currentTrackId = currentTrackId,
+            isPlaying = isPlaying,
+            onPlay = onPlay,
+            onToggleLike = onToggleLike,
+            onPlayNext = onPlayNext,
+            onAddToQueue = onAddToQueue,
             onBack = { destination = LibraryDestination.ARTISTS }
         )
         LibraryDestination.ALBUMS -> LibraryAlbums(
@@ -222,11 +235,20 @@ internal fun LibraryScreen(
             onToggleLike = onToggleLike,
             onPlayNext = onPlayNext,
             onAddToQueue = onAddToQueue,
-            onBack = { destination = LibraryDestination.ROOT }
+            onBack = { destination = LibraryDestination.ROOT },
+            onSelectAlbum = { selectedAlbum = it; destination = LibraryDestination.ALBUM_DETAIL }
         )
-        LibraryDestination.ALBUM_DETAIL -> LibraryPlaceholder(
-            title = "Album",
-            subtitle = "Detail album tersusun dari pengelompokan track.",
+        LibraryDestination.ALBUM_DETAIL -> LibrarySongs(
+            tracks = tracks.filter { it.album == selectedAlbum },
+            title = selectedAlbum ?: "Album",
+            bottomPadding = bottomPadding,
+            listState = listState2,
+            currentTrackId = currentTrackId,
+            isPlaying = isPlaying,
+            onPlay = onPlay,
+            onToggleLike = onToggleLike,
+            onPlayNext = onPlayNext,
+            onAddToQueue = onAddToQueue,
             onBack = { destination = LibraryDestination.ALBUMS }
         )
     }
@@ -532,6 +554,7 @@ private fun LibraryPlaylistRow(
 @Composable
 private fun LibrarySongs(
     tracks: List<AudioTrack>,
+    title: String = "Songs",
     bottomPadding: Dp,
     listState: LazyListState,
     currentTrackId: Long?,
@@ -556,7 +579,7 @@ private fun LibrarySongs(
                 Icon(imageVector = Icons.Rounded.ArrowBack, contentDescription = "Kembali", tint = Color.White, modifier = Modifier.size(20.dp))
             }
             Spacer(Modifier.width(12.dp))
-            Text(text = "Songs", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+            Text(text = title, color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
         }
         Spacer(Modifier.height(20.dp))
         if (tracks.isEmpty()) {
@@ -644,7 +667,8 @@ private fun LibraryArtists(
     onToggleLike: (AudioTrack) -> Unit,
     onPlayNext: (AudioTrack) -> Unit,
     onAddToQueue: (AudioTrack) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onSelectArtist: (String) -> Unit
 ) {
     val artists = tracks.map { it.artist }.filter { it.isNotBlank() }.distinct()
     Column(
@@ -678,7 +702,7 @@ private fun LibraryArtists(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable(onClick = { /* drill to artist detail */ })
+                            .clickable(onClick = { selectedArtist = artist; destination = LibraryDestination.ARTIST_DETAIL })
                             .background(Color.White.copy(alpha = 0.04f), RoundedCornerShape(18.dp))
                             .border(0.7.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(18.dp))
                             .padding(12.dp)
@@ -726,7 +750,8 @@ private fun LibraryAlbums(
     onToggleLike: (AudioTrack) -> Unit,
     onPlayNext: (AudioTrack) -> Unit,
     onAddToQueue: (AudioTrack) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onSelectAlbum: (String) -> Unit
 ) {
     val albums = tracks.map { Pair(it.album, it) }
         .filter { it.first.isNotBlank() }
@@ -765,7 +790,7 @@ private fun LibraryAlbums(
                         modifier = Modifier
                             .width(160.dp)
                             .height(200.dp)
-                            .clickable(onClick = { /* drill to album detail */ })
+                            .clickable(onClick = { onSelectAlbum(albumName) })
                             .background(Color.White.copy(alpha = 0.05f), RoundedCornerShape(18.dp))
                             .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(18.dp))
                     ) {
