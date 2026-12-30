@@ -522,16 +522,6 @@ private fun PocketApp(player: Player?) {
     val playerExpand = remember { Animatable(0f) }
     val miniPlayerBounds = remember { MiniPlayerBoundsHolder() }
 
-    fun openFullPlayer() {
-        if (fullPlayerMounted) return
-        tab = 0
-        query = ""
-        onlineSearchState = OnlineSearchState.Idle
-        miniPlayerBounds.capture()
-        fullPlayerMounted = true
-        fullPlayerOpen = true
-    }
-
     fun closeFullPlayer() {
         if (!fullPlayerOpen) return
         fullPlayerLyrics = false
@@ -546,6 +536,17 @@ private fun PocketApp(player: Player?) {
     var onlineSearchState by remember { mutableStateOf<OnlineSearchState>(OnlineSearchState.Idle) }
     var onlineSearchRetry by remember { mutableIntStateOf(0) }
     var trendingTracks by remember { mutableStateOf(emptyList<AudioTrack>()) }
+
+    fun openFullPlayer() {
+        if (fullPlayerMounted) return
+        tab = 0
+        query = ""
+        onlineSearchState = OnlineSearchState.Idle
+        miniPlayerBounds.capture()
+        fullPlayerMounted = true
+        fullPlayerOpen = true
+    }
+
     var isPlaying by remember { mutableStateOf(player?.isPlaying == true) }
     var shuffleEnabled by remember { mutableStateOf(player?.shuffleModeEnabled == true) }
     var repeatMode by remember { mutableIntStateOf(player?.repeatMode ?: Player.REPEAT_MODE_OFF) }
@@ -1801,20 +1802,6 @@ private fun TopHeader(trackCount: Int) {
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            GlassPillButton(
-                label = "Scan",
-                icon = Icons.Rounded.Refresh,
-                accent = false,
-                onClick = onScan
-            )
-            GlassPillButton(
-                label = "Pick",
-                icon = Icons.Rounded.FolderOpen,
-                accent = false,
-                onClick = onPick
-            )
-        }
     }
 }
 
