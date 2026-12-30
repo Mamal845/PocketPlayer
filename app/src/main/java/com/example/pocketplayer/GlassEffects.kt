@@ -1000,29 +1000,29 @@ internal fun GlassStylePickerOverlay(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier
-                                .liquidClickable(shape = CircleShape, type = LiquidType.PILL, onClick = onScan)
-                                .liquidGlassPill(CircleShape, false)
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "Scan", tint = Color.White, modifier = Modifier.size(15.dp))
-                            Text("Scan", color = Color.White, style = MaterialTheme.typography.labelLarge)
-                        }
-                        Row(
-                            modifier = Modifier
-                                .liquidClickable(shape = CircleShape, type = LiquidType.PILL, onClick = onPick)
-                                .liquidGlassPill(CircleShape, false)
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(Icons.Rounded.FolderOpen, contentDescription = "Pick", tint = Color.White, modifier = Modifier.size(15.dp))
-                            Text("Pick", color = Color.White, style = MaterialTheme.typography.labelLarge)
-                        }
+                    Row(
+                        modifier = Modifier
+                            .liquidClickable(shape = CircleShape, type = LiquidType.PILL, onClick = onScan)
+                            .liquidGlassPill(CircleShape, false)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Scan", tint = Color.White, modifier = Modifier.size(15.dp))
+                        Text("Scan", color = Color.White, style = MaterialTheme.typography.labelLarge)
                     }
+                    Row(
+                        modifier = Modifier
+                            .liquidClickable(shape = CircleShape, type = LiquidType.PILL, onClick = onPick)
+                            .liquidGlassPill(CircleShape, false)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(Icons.Rounded.FolderOpen, contentDescription = "Pick", tint = Color.White, modifier = Modifier.size(15.dp))
+                        Text("Pick", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
 
                 Row(
                     modifier = Modifier
