@@ -206,6 +206,16 @@ import java.util.Locale
 
 internal enum class TrackSource { LOCAL, YOUTUBE }
 
+private enum class SearchMode { LOCAL, ONLINE }
+
+private sealed interface OnlineSearchState {
+    data object Idle : OnlineSearchState
+    data object Loading : OnlineSearchState
+    data object Empty : OnlineSearchState
+    data class Success(val tracks: List<AudioTrack>) : OnlineSearchState
+    data class Error(val message: String) : OnlineSearchState
+}
+
 @Immutable
 internal data class AudioTrack(
     val id: String,
@@ -479,6 +489,7 @@ class MainActivity : ComponentActivity() {
 private fun PocketApp(player: Player?) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val onlineMusicRepository = remember { OnlineMusicRepository() }
     val audioPermission = if (Build.VERSION.SDK_INT >= 33) {
         Manifest.permission.READ_MEDIA_AUDIO
     } else {
@@ -516,6 +527,9 @@ private fun PocketApp(player: Player?) {
     var glassStyle by remember { mutableStateOf(loadGlassStyle(context)) }
     val glassBackdropState = rememberGlassBackdropState()
     var query by remember { mutableStateOf("") }
+    var searchMode by remember { mutableStateOf(SearchMode.LOCAL) }
+    var onlineSearchState by remember { mutableStateOf<OnlineSearchState>(OnlineSearchState.Idle) }
+    var onlineSearchRetry by remember { mutableIntStateOf(0) }
     var isPlaying by remember { mutableStateOf(player?.isPlaying == true) }
     var shuffleEnabled by remember { mutableStateOf(player?.shuffleModeEnabled == true) }
     var repeatMode by remember { mutableIntStateOf(player?.repeatMode ?: Player.REPEAT_MODE_OFF) }
@@ -539,6 +553,27 @@ private fun PocketApp(player: Player?) {
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { }
+
+    LaunchedEffect(query, searchMode, onlineSearchRetry) {
+        if (searchMode != SearchMode.ONLINE) {
+            onlineSearchState = OnlineSearchState.Idle
+            return@LaunchedEffect
+        }
+        val cleanQuery = query.trim()
+        if (cleanQuery.length < 2) {
+            onlineSearchState = OnlineSearchState.Idle
+            return@LaunchedEffect
+        }
+        delay(400L)
+        onlineSearchState = OnlineSearchState.Loading
+        val result = onlineMusicRepository.searchSongs(cleanQuery)
+        onlineSearchState = result.fold(
+            onSuccess = { found ->
+                if (found.isEmpty()) OnlineSearchState.Empty else OnlineSearchState.Success(found)
+            },
+            onFailure = { error -> OnlineSearchState.Error(error.message ?: "Pencarian online gagal") }
+        )
+    }
 
     LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -1130,15 +1165,27 @@ private fun PocketApp(player: Player?) {
                             val filtered = tracks.filter {
                                 "${it.title} ${it.artist} ${it.album} ${it.format}".contains(query, ignoreCase = true)
                             }
+                            val onlineTracks = (onlineSearchState as? OnlineSearchState.Success)?.tracks.orEmpty()
+                            val visibleTracks = if (searchMode == SearchMode.LOCAL) filtered else onlineTracks
                             SearchTab(
                                 query = query,
                                 setQuery = { query = it },
-                                tracks = filtered,
+                                searchMode = searchMode,
+                                onSearchModeChange = { searchMode = it },
+                                onlineSearchState = onlineSearchState,
+                                onRetryOnline = { onlineSearchRetry++ },
+                                tracks = visibleTracks,
                                 currentTrackId = currentTrackId,
                                 isPlaying = isPlaying,
                                 bottomPadding = listBottomPadding,
                                 listState = searchListState,
-                                onPlay = { playFromList(filtered, it) },
+                                onPlay = { track ->
+                                    if (track.source == TrackSource.YOUTUBE) {
+                                        showFeedback("Pemutaran stream online aktif di Tahap 4")
+                                    } else {
+                                        playFromList(visibleTracks, track)
+                                    }
+                                },
                                 onToggleLike = ::toggleLike,
                                 onPlayNext = ::playNextFromQueue,
                                 onAddToQueue = ::addToQueueEnd
@@ -2462,6 +2509,10 @@ private fun GlassFilterPill(
 private fun SearchTab(
     query: String,
     setQuery: (String) -> Unit,
+    searchMode: SearchMode,
+    onSearchModeChange: (SearchMode) -> Unit,
+    onlineSearchState: OnlineSearchState,
+    onRetryOnline: () -> Unit,
     tracks: List<AudioTrack>,
     currentTrackId: String?,
     isPlaying: Boolean,
@@ -2512,25 +2563,56 @@ private fun SearchTab(
         Spacer(Modifier.height(14.dp))
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("All", "Songs", "Albums", "Artists").forEachIndexed { index, label ->
-                GlassFilterPill(label = label, selected = index == 0, onClick = { setQuery(query) })
+            SearchMode.entries.forEach { mode ->
+                GlassFilterPill(
+                    label = if (mode == SearchMode.LOCAL) "Lokal" else "Online",
+                    selected = searchMode == mode,
+                    onClick = { onSearchModeChange(mode) }
+                )
             }
         }
         Spacer(Modifier.height(12.dp))
 
-        if (tracks.isEmpty()) {
+        if (searchMode == SearchMode.ONLINE) {
+            when (onlineSearchState) {
+                OnlineSearchState.Idle -> EmptyStateCard(
+                    title = "Cari musik online",
+                    subtitle = "Ketik minimal 2 karakter untuk mulai mencari."
+                )
+                OnlineSearchState.Loading -> EmptyStateCard(
+                    title = "Mencari musik online",
+                    subtitle = "Tunggu sebentar..."
+                )
+                OnlineSearchState.Empty -> EmptyStateCard(
+                    title = "Tidak ada hasil online",
+                    subtitle = "Coba judul atau nama artis lain."
+                )
+                is OnlineSearchState.Error -> {
+                    EmptyStateCard(
+                        title = "Pencarian online gagal",
+                        subtitle = onlineSearchState.message
+                    )
+                    GlassFilterPill(label = "Coba Lagi", selected = false, onClick = onRetryOnline)
+                }
+                is OnlineSearchState.Success -> if (tracks.isEmpty()) {
+                    EmptyStateCard(title = "Tidak ada hasil online", subtitle = "Coba judul atau nama artis lain.")
+                }
+            }
+        } else if (tracks.isEmpty()) {
             EmptyStateCard(
                 title = "No matching songs",
                 subtitle = if (query.isBlank()) "Scan your library first to search songs." else "Try a different title, artist, or format."
             )
-        } else {
+        }
+        if (tracks.isNotEmpty()) {
+            val rowBrush = Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.08f)))
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize().background(Color.Black),
+                modifier = Modifier.fillMaxSize().background(rowBrush),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(bottom = bottomPadding)
             ) {
-                items(tracks, key = { it.id }) { track ->
+                items(tracks, key = { it.id }, contentType = { "online_track" }) { track ->
                     val isActive = track.id == currentTrackId
                     TrackRowCard(
                         track = track,
@@ -2576,6 +2658,7 @@ private fun TrackRowCard(
     ) {
         TrackArtwork(
             uri = track.uri,
+            artworkUrl = track.artworkUrl,
             size = 46.dp,
             corner = 23.dp,
             isActive = isActive,
@@ -2690,25 +2773,31 @@ internal fun TrackArtwork(
     modifier: Modifier = Modifier,
     isActive: Boolean = false,
     isPlaying: Boolean = false,
-    showEqualizerOverlay: Boolean = false
+    showEqualizerOverlay: Boolean = false,
+    artworkUrl: String? = null
 ) {
     val context = LocalContext.current
     val targetMaxDimPx = if (size <= 140.dp) 256 else 512
     val includePalette = false
-    val cachedArtwork = remember(uri, targetMaxDimPx, includePalette) {
-        MetadataLoader.getCachedArtwork(uri, targetMaxDimPx, includePalette)
+    val remoteArtworkUrl = artworkUrl?.trim()?.takeIf { it.isNotEmpty() }
+    val cachedArtwork = remember(uri, remoteArtworkUrl, targetMaxDimPx, includePalette) {
+        if (remoteArtworkUrl == null) MetadataLoader.getCachedArtwork(uri, targetMaxDimPx, includePalette) else null
     }
-    var artwork by remember(uri, targetMaxDimPx, includePalette) {
+    var artwork by remember(uri, remoteArtworkUrl, targetMaxDimPx, includePalette) {
         mutableStateOf(cachedArtwork)
     }
-    LaunchedEffect(uri, targetMaxDimPx, includePalette) {
-        if (artwork == null) {
-            artwork = MetadataLoader.loadArtwork(
+    LaunchedEffect(uri, remoteArtworkUrl, targetMaxDimPx, includePalette) {
+        artwork = if (remoteArtworkUrl != null) {
+            MetadataLoader.loadArtworkUrl(remoteArtworkUrl, targetMaxDimPx)
+        } else if (artwork == null) {
+            MetadataLoader.loadArtwork(
                 context = context,
                 uri = uri,
                 maxDimPx = targetMaxDimPx,
                 includePalette = includePalette
             )
+        } else {
+            artwork
         }
     }
     val bitmap = artwork?.bitmap

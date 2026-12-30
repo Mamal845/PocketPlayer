@@ -15,6 +15,8 @@ import java.io.ByteArrayOutputStream
 import java.io.EOFException
 import java.io.InputStream
 import java.io.SequenceInputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import java.nio.charset.Charset
 import java.util.Collections
 import kotlin.math.max
@@ -79,6 +81,43 @@ object MetadataLoader {
 
     fun compressArtworkJpegSync(bitmap: Bitmap, maxDimPx: Int, quality: Int): ByteArray? {
         return compressThumbnailBytes(bitmap, maxDimPx, quality)
+    }
+
+    suspend fun loadArtworkUrl(url: String, maxDimPx: Int = 512): ArtworkData = withContext(Dispatchers.IO) {
+        val scheme = Uri.parse(url).scheme?.lowercase()
+        if (scheme != "http" && scheme != "https") return@withContext ArtworkData(null, DefaultAmbient)
+        val key = "$url#$maxDimPx"
+        bitmapCache.get(key)?.let { bitmap ->
+            return@withContext ArtworkData(bitmap, Color(extractDominantColor(bitmap)))
+        }
+        val connection = try {
+            (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 10_000
+                readTimeout = 10_000
+                instanceFollowRedirects = true
+                doInput = true
+            }
+        } catch (_: Throwable) {
+            return@withContext ArtworkData(null, DefaultAmbient)
+        }
+        try {
+            val bytes = connection.inputStream.use { it.readBytes() }
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext ArtworkData(null, DefaultAmbient)
+            var sample = 1
+            while (bounds.outWidth / sample > maxDimPx || bounds.outHeight / sample > maxDimPx) sample *= 2
+            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }) ?: return@withContext ArtworkData(null, DefaultAmbient)
+            bitmapCache.put(key, bitmap)
+            ArtworkData(bitmap, Color(extractDominantColor(bitmap)))
+        } catch (_: Throwable) {
+            ArtworkData(null, DefaultAmbient)
+        } finally {
+            connection.disconnect()
+        }
     }
 
     suspend fun loadArtworkBytes(context: Context, uri: Uri): ByteArray? = withContext(Dispatchers.IO) {
