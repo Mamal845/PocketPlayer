@@ -999,8 +999,7 @@ internal fun GlassStylePickerOverlay(
                     }
                 }
 
-                {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier
                                 .liquidClickable(shape = CircleShape, type = LiquidType.PILL, onClick = onScan)
@@ -1024,7 +1023,6 @@ internal fun GlassStylePickerOverlay(
                             Text("Pick", color = Color.White, style = MaterialTheme.typography.labelLarge)
                         }
                     }
-                }
 
                 Row(
                     modifier = Modifier
