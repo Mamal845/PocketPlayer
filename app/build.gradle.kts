@@ -7,7 +7,11 @@ plugins {
 android { namespace = "com.example.pocketplayer"; compileSdk = 35
     defaultConfig { applicationId = "com.example.pocketplayer"; minSdk = 26; targetSdk = 35; versionCode = 1; versionName = "1.0" }
     buildTypes { release { isMinifyEnabled = false; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro") } }
-    compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+        isCoreLibraryDesugaringEnabled = true
+    }
     kotlinOptions { }
     buildFeatures { compose = true }
 }
@@ -34,4 +38,5 @@ dependencies {
     implementation("androidx.media3:media3-common:1.5.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.github.teamnewpipe:newpipeextractor:v0.27.2")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 }

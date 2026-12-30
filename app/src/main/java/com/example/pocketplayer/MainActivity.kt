@@ -204,16 +204,21 @@ import kotlinx.coroutines.withContext
 import kotlin.coroutines.cancellation.CancellationException
 import java.util.Locale
 
+internal enum class TrackSource { LOCAL, YOUTUBE }
+
 @Immutable
 internal data class AudioTrack(
-    val id: Long,
+    val id: String,
     val title: String,
     val artist: String,
     val album: String = "",
     val uri: Uri,
     val format: String,
     val durationMs: Long,
-    val liked: Boolean = false
+    val liked: Boolean = false,
+    val source: TrackSource = TrackSource.LOCAL,
+    val remoteVideoId: String? = null,
+    val artworkUrl: String? = null
 )
 
 private data class QueueEntry(
@@ -548,7 +553,7 @@ private fun PocketApp(player: Player?) {
         val uid = nextQueueUid++
         val artUri = ArtworkProvider.artworkUri(context, track.uri)
         val extras = Bundle().apply {
-            putLong("track_id", track.id)
+            putString("track_id", track.id)
             putString("track_format", track.format)
             putLong("track_duration_ms", track.durationMs)
             putString("track_uri", track.uri.toString())
@@ -590,15 +595,15 @@ private fun PocketApp(player: Player?) {
             val mediaId = item.mediaId
             val extras = item.mediaMetadata.extras
             val parsedUid = mediaId.substringAfterLast(':', "").toLongOrNull() ?: -(idx + 1L)
-            val parsedTrackId = extras?.getLong("track_id", -1L)?.takeIf { it != -1L }
-                ?: mediaId.substringBefore(':', "").toLongOrNull()
+            val parsedTrackId = extras?.getString("track_id")
+                ?: mediaId.substringBefore(':', "").takeIf { it.isNotBlank() }
 
             val matched = tracks.firstOrNull {
                 (parsedTrackId != null && it.id == parsedTrackId) || (uri != null && it.uri == uri)
             }
             val resolvedTrack = matched ?: uri?.let { validUri ->
                 AudioTrack(
-                    id = parsedTrackId ?: validUri.toString().hashCode().toLong(),
+                    id = parsedTrackId ?: validUri.toString(),
                     title = item.mediaMetadata.title?.toString()?.takeIf { it.isNotBlank() } ?: "Unknown Title",
                     artist = item.mediaMetadata.artist?.toString()?.takeIf { it.isNotBlank() } ?: "Local Audio",
                     album = item.mediaMetadata.albumTitle?.toString().orEmpty(),
@@ -1773,7 +1778,7 @@ private fun GlassPillButton(
 @Composable
 private fun HomeTab(
     tracks: List<AudioTrack>,
-    currentTrackId: Long?,
+    currentTrackId: String?,
     isPlaying: Boolean,
     bottomPadding: Dp,
     listState: LazyListState,
@@ -2335,7 +2340,7 @@ private fun LibraryTab(
     onRenamePlaylistClick: (UserPlaylist) -> Unit,
     onDeletePlaylistClick: (UserPlaylist) -> Unit,
     onRemoveTrackFromPlaylist: (String, AudioTrack) -> Unit,
-    currentTrackId: Long?,
+    currentTrackId: String?,
     isPlaying: Boolean,
     bottomPadding: Dp,
     listState: LazyListState,
@@ -2458,7 +2463,7 @@ private fun SearchTab(
     query: String,
     setQuery: (String) -> Unit,
     tracks: List<AudioTrack>,
-    currentTrackId: Long?,
+    currentTrackId: String?,
     isPlaying: Boolean,
     bottomPadding: Dp,
     listState: LazyListState,
@@ -4802,6 +4807,7 @@ private fun scanMediaStore(context: Context): List<AudioTrack> {
 
         while (cursor.moveToNext()) {
             val id = cursor.getLong(idCol)
+            val trackId = id.toString()
             val title = cursor.getString(titleCol)?.trim().orEmpty()
             val artist = cleanArtistName(cursor.getString(artistCol))
             val album = cleanAlbumName(if (albumCol != -1) cursor.getString(albumCol) else null)
@@ -4827,7 +4833,7 @@ private fun scanMediaStore(context: Context): List<AudioTrack> {
 
             out.add(
                 AudioTrack(
-                    id = id,
+                    id = trackId,
                     title = resolvedTitle,
                     artist = artist,
                     album = album,
@@ -4875,7 +4881,7 @@ private fun readPickedTrack(context: Context, uri: Uri): AudioTrack {
     }
 
     return AudioTrack(
-        id = uri.toString().hashCode().toLong(),
+        id = uri.toString(),
         title = title,
         artist = "Picked File",
         uri = uri,

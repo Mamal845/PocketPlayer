@@ -610,7 +610,7 @@ internal fun PlaylistsSectionContent(
 internal fun PlaylistDetailView(
     playlist: UserPlaylist,
     allTracks: List<AudioTrack>,
-    currentTrackId: Long?,
+    currentTrackId: String?,
     isPlaying: Boolean,
     bottomPadding: Dp,
     onBack: () -> Unit,
