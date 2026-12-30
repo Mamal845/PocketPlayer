@@ -1,5 +1,6 @@
 package com.example.pocketplayer
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -49,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -90,6 +92,14 @@ internal fun LibraryScreen(
 
     val gridState = rememberLazyGridState()
     val listState2 = rememberLazyListState()
+    val returnToLibraryRoot = {
+        selectedPlaylist = null
+        onSelectPlaylist(null)
+        destination = LibraryDestination.ROOT
+    }
+    BackHandler(enabled = destination != LibraryDestination.ROOT) {
+        returnToLibraryRoot()
+    }
 
     when (destination) {
         LibraryDestination.ROOT -> LibraryRoot(
@@ -114,6 +124,7 @@ internal fun LibraryScreen(
             playlists = playlists,
             bottomPadding = bottomPadding,
             listState = listState2,
+            onBack = returnToLibraryRoot,
             onOpen = { playlist -> selectedPlaylist = playlist; onSelectPlaylist(playlist.id); destination = LibraryDestination.PLAYLIST_DETAIL },
             onCreate = onCreatePlaylistClick,
             onRename = onRenamePlaylistClick,
@@ -294,7 +305,10 @@ private fun LibraryRoot(
 
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .clipToBounds(),
             verticalArrangement = Arrangement.spacedBy(14.dp),
             contentPadding = PaddingValues(bottom = bottomPadding)
         ) {
@@ -404,6 +418,7 @@ private fun LibraryPlaylists(
     playlists: List<UserPlaylist>,
     bottomPadding: Dp,
     listState: LazyListState,
+    onBack: () -> Unit,
     onOpen: (UserPlaylist) -> Unit,
     onCreate: () -> Unit,
     onRename: (UserPlaylist) -> Unit,
@@ -424,7 +439,7 @@ private fun LibraryPlaylists(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
-                modifier = Modifier.size(36.dp).clickable(onClick = { /* back handled via destination reset */ }).background(Color.White.copy(alpha = 0.08f), CircleShape),
+                modifier = Modifier.size(44.dp).clickable(onClick = onBack).background(Color.White.copy(alpha = 0.08f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(imageVector = Icons.Rounded.ArrowBack, contentDescription = "Kembali", tint = Color.White, modifier = Modifier.size(20.dp))
