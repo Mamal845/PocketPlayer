@@ -702,7 +702,7 @@ private fun LibraryArtists(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable(onClick = { selectedArtist = artist; destination = LibraryDestination.ARTIST_DETAIL })
+                            .clickable(onClick = { onSelectArtist(artist) })
                             .background(Color.White.copy(alpha = 0.04f), RoundedCornerShape(18.dp))
                             .border(0.7.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(18.dp))
                             .padding(12.dp)
