@@ -251,82 +251,77 @@ private fun LibraryRoot(
     onPlayNext: (AudioTrack) -> Unit,
     onAddToQueue: (AudioTrack) -> Unit
 ) {
-    Column(
+    val recent = tracks.reversed().take(12)
+    LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
             .padding(horizontal = 18.dp)
+            .clipToBounds(),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(bottom = bottomPadding)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Library",
-                color = Color.White,
-                style = MaterialTheme.typography.displayLarge,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.6).sp
-            )
-            Spacer(Modifier.weight(1f))
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clickable(onClick = onCreatePlaylist)
-                    .background(Color.White.copy(alpha = 0.08f), CircleShape)
-                    .border(0.75.dp, Color.White.copy(alpha = 0.18f), CircleShape)
-                , contentAlignment = Alignment.Center
+        item(key = "library_header", contentType = "library_header") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = "Buat playlist baru",
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp)
+                Text(
+                    text = "Library",
+                    color = Color.White,
+                    style = MaterialTheme.typography.displayLarge,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.6).sp
                 )
+                Spacer(Modifier.weight(1f))
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clickable(onClick = onCreatePlaylist)
+                        .background(Color.White.copy(alpha = 0.08f), CircleShape)
+                        .border(0.75.dp, Color.White.copy(alpha = 0.18f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "Buat playlist baru",
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
-        Spacer(Modifier.height(20.dp))
-
-        LibraryGroupRow(icon = Icons.Rounded.PlaylistPlay, label = "Playlists", count = playlists.size, onClick = onPlaylists)
-        LibraryGroupRow(icon = PocketIcons.music, label = "Artists", count = tracks.map { it.artist }.distinct().size, onClick = onArtists)
-        LibraryGroupRow(icon = PocketIcons.album, label = "Albums", count = tracks.map { it.album }.filter { it.isNotBlank() }.distinct().size, onClick = onAlbums)
-        LibraryGroupRow(icon = Icons.Rounded.MusicNote, label = "Songs", count = tracks.size, onClick = onSongs)
-        LibraryGroupRow(icon = Icons.Rounded.Favorite, label = "Liked", count = tracks.count { it.liked }, onClick = onLiked)
-
-        Spacer(Modifier.height(24.dp))
-
-        Text(
-            text = "Recently Added",
-            color = Color.White,
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(bottom = 10.dp)
-        )
-
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .clipToBounds(),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-            contentPadding = PaddingValues(bottom = bottomPadding)
-        ) {
-            val recent = tracks.reversed().take(12)
-            itemsIndexed(
-                items = recent,
-                key = { index, track -> "recent_${track.id}_$index" },
-                contentType = { _, _ -> "recent_item" }
-            ) { index, track ->
-                if (index % 2 == 0) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        LibraryGridCard(track = recent.getOrNull(index), onPlay = { onPlay(recent, track) })
-                        LibraryGridCard(track = recent.getOrNull(index + 1), onPlay = { onPlay(recent, track) })
-                    }
-                }
+        item(key = "library_groups", contentType = "library_groups") {
+            Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                Spacer(Modifier.height(6.dp))
+                LibraryGroupRow(icon = Icons.Rounded.PlaylistPlay, label = "Playlists", count = playlists.size, onClick = onPlaylists)
+                LibraryGroupRow(icon = PocketIcons.music, label = "Artists", count = tracks.map { it.artist }.distinct().size, onClick = onArtists)
+                LibraryGroupRow(icon = PocketIcons.album, label = "Albums", count = tracks.map { it.album }.filter { it.isNotBlank() }.distinct().size, onClick = onAlbums)
+                LibraryGroupRow(icon = Icons.Rounded.MusicNote, label = "Songs", count = tracks.size, onClick = onSongs)
+                LibraryGroupRow(icon = Icons.Rounded.Favorite, label = "Liked", count = tracks.count { it.liked }, onClick = onLiked)
+            }
+        }
+        item(key = "recent_header", contentType = "recent_header") {
+            Text(
+                text = "Recently Added",
+                color = Color.White,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(top = 10.dp, bottom = 0.dp)
+            )
+        }
+        itemsIndexed(
+            items = recent.chunked(2),
+            key = { index, row -> "recent_row_${row.firstOrNull()?.id ?: index}" },
+            contentType = { _, _ -> "recent_item" }
+        ) { _, row ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                LibraryGridCard(track = row.getOrNull(0), onPlay = { row.firstOrNull()?.let { onPlay(recent, it) } })
+                LibraryGridCard(track = row.getOrNull(1), onPlay = { row.getOrNull(1)?.let { onPlay(recent, it) } })
             }
         }
     }
