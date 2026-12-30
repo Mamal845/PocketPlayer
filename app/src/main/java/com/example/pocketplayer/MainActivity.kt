@@ -225,7 +225,7 @@ private fun streamFormatLabel(track: AudioTrack, stream: ResolvedStream? = track
         mime.contains("mp4") || mime.contains("mp4a") || mime.contains("aac") -> "M4A"
         else -> return "STREAM"
     }
-    return stream.bitrateKbps.takeIf { it > 0 }?.let { "$base · $it kbps" } ?: base
+    return stream.bitrateKbps?.takeIf { it > 0 }?.let { "$base · $it kbps" } ?: base
 }
 
 @Immutable
