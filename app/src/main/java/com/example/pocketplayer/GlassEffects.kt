@@ -912,8 +912,8 @@ internal fun GlassStylePickerOverlay(
     selectedStyle: GlassStyle,
     bottomOffset: Dp,
     onSelect: (GlassStyle) -> Unit,
-    onScan: (() -> Unit)? = null,
-    onPick: (() -> Unit)? = null,
+    onScan: () -> Unit,
+    onPick: () -> Unit,
     onDismiss: () -> Unit
 ) {
     AnimatedVisibility(
@@ -999,11 +999,11 @@ internal fun GlassStylePickerOverlay(
                     }
                 }
 
-                if (onScan != null && onPick != null) {
+                {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier
-                                .liquidClickable(shape = CircleShape, type = LiquidType.PILL, onClick = { onScan?.invoke() })
+                                .liquidClickable(shape = CircleShape, type = LiquidType.PILL, onClick = onScan)
                                 .liquidGlassPill(CircleShape, false)
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1014,7 +1014,7 @@ internal fun GlassStylePickerOverlay(
                         }
                         Row(
                             modifier = Modifier
-                                .liquidClickable(shape = CircleShape, type = LiquidType.PILL, onClick = { onPick?.invoke() })
+                                .liquidClickable(shape = CircleShape, type = LiquidType.PILL, onClick = onPick)
                                 .liquidGlassPill(CircleShape, false)
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
