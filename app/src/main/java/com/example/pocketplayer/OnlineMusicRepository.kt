@@ -31,7 +31,7 @@ internal data class ResolvedStream(
 
 internal class OnlineMusicRepository {
     private val downloader = HttpUrlConnectionDownloader()
-    private val streamCache = ConcurrentHashMap<String, ResolvedStream>()
+    private val streamCache = sharedStreamCache
 
     init {
         synchronized(initLock) {
@@ -155,14 +155,16 @@ internal class OnlineMusicRepository {
         }
     }
 
-    private companion object {
-        const val TIMEOUT_MS = 15_000
-        const val CACHE_BUFFER_MS = 300_000L
-        const val FALLBACK_TTL_MS = 3_600_000L
-        const val HTTP_TOO_MANY_REQUESTS = 429
-        const val USER_AGENT = "PocketPlayer/1.0 (Android)"
-        const val ACCEPT_LANGUAGE = "en-US,en;q=0.9"
-        val initLock = Any()
-        var initialized = false
+    companion object {
+        private const val TIMEOUT_MS = 15_000
+        private const val CACHE_BUFFER_MS = 300_000L
+        private const val FALLBACK_TTL_MS = 3_600_000L
+        private const val HTTP_TOO_MANY_REQUESTS = 429
+        private const val USER_AGENT = "PocketPlayer/1.0 (Android)"
+        private const val ACCEPT_LANGUAGE = "en-US,en;q=0.9"
+        private val initLock = Any()
+        private var initialized = false
+        private val sharedStreamCache = ConcurrentHashMap<String, ResolvedStream>()
+        fun getCachedStreamShared(videoId: String): ResolvedStream? = sharedStreamCache[videoId]
     }
 }

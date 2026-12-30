@@ -216,6 +216,18 @@ private sealed interface OnlineSearchState {
     data class Error(val message: String) : OnlineSearchState
 }
 
+private fun streamFormatLabel(track: AudioTrack, stream: ResolvedStream? = track.remoteVideoId?.let { OnlineMusicRepository.getCachedStreamShared(it) }): String {
+    if (track.source != TrackSource.YOUTUBE) return track.format
+    if (stream == null) return "STREAM"
+    val mime = stream.mimeType?.lowercase().orEmpty()
+    val base = when {
+        mime.contains("webm") || mime.contains("opus") -> "OPUS"
+        mime.contains("mp4") || mime.contains("mp4a") || mime.contains("aac") -> "M4A"
+        else -> return "STREAM"
+    }
+    return stream.bitrateKbps.takeIf { it > 0 }?.let { "$base · $it kbps" } ?: base
+}
+
 @Immutable
 internal data class AudioTrack(
     val id: String,
@@ -536,6 +548,7 @@ private fun PocketApp(player: Player?) {
     var positionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var toastMessage by remember { mutableStateOf<String?>(null) }
+    var playbackRevision by remember { mutableIntStateOf(0) }
 
     var playlists by remember { mutableStateOf(loadPlaylists(context)) }
     var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
@@ -589,6 +602,9 @@ private fun PocketApp(player: Player?) {
         val artUri = ArtworkProvider.artworkUri(context, track.uri)
         val extras = Bundle().apply {
             putString("track_id", track.id)
+            putString("track_source", track.source.name)
+            putString("remote_video_id", track.remoteVideoId)
+            putString("artwork_url", track.artworkUrl)
             putString("track_format", track.format)
             putLong("track_duration_ms", track.durationMs)
             putString("track_uri", track.uri.toString())
@@ -597,9 +613,9 @@ private fun PocketApp(player: Player?) {
             .setTitle(track.title)
             .setArtist(track.artist)
             .setExtras(extras)
-        if (artUri != null) {
-            metadataBuilder.setArtworkUri(artUri)
-        }
+        val remoteArtUri = track.artworkUrl?.trim()?.takeIf { it.startsWith("http://") || it.startsWith("https://") }?.let(Uri::parse)
+        if (remoteArtUri != null) metadataBuilder.setArtworkUri(remoteArtUri)
+        else if (artUri != null) metadataBuilder.setArtworkUri(artUri)
         if (track.album.isNotBlank()) {
             metadataBuilder.setAlbumTitle(track.album)
         }
@@ -644,7 +660,10 @@ private fun PocketApp(player: Player?) {
                     album = item.mediaMetadata.albumTitle?.toString().orEmpty(),
                     uri = validUri,
                     format = extras?.getString("track_format") ?: "AUDIO",
-                    durationMs = extras?.getLong("track_duration_ms", 0L) ?: 0L
+                    durationMs = extras?.getLong("track_duration_ms", 0L) ?: 0L,
+                    source = extras?.getString("track_source")?.let { runCatching { TrackSource.valueOf(it) }.getOrNull() } ?: TrackSource.LOCAL,
+                    remoteVideoId = extras?.getString("remote_video_id"),
+                    artworkUrl = extras?.getString("artwork_url")
                 )
             }
             resolvedTrack?.let { QueueEntry(uid = parsedUid, track = it) }
@@ -898,7 +917,14 @@ private fun PocketApp(player: Player?) {
         }
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                toastMessage = "Playback error: ${error.errorCodeName.takeIf { !it.isNullOrBlank() } ?: "Unknown"}"
+                val active = activePlayer.currentMediaItem
+                val isOnline = active?.localConfiguration?.uri?.scheme == "yt" ||
+                    active?.mediaId?.startsWith("yt_") == true
+                toastMessage = if (isOnline) {
+                    "Gagal memutar stream online, cek koneksi atau coba lagi"
+                } else {
+                    "Playback error: ${error.errorCodeName.takeIf { !it.isNullOrBlank() } ?: "Unknown"}"
+                }
             }
 
             override fun onIsPlayingChanged(playing: Boolean) {
@@ -921,6 +947,7 @@ private fun PocketApp(player: Player?) {
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                playbackRevision++
                 if (activePlayer.repeatMode == Player.REPEAT_MODE_ONE &&
                     reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
                     pinnedRepeatOneIndex in 0 until activePlayer.mediaItemCount &&
@@ -937,6 +964,7 @@ private fun PocketApp(player: Player?) {
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                playbackRevision++
                 if (playbackState == Player.STATE_READY) {
                     val d = activePlayer.duration
                     if (d > 0L) durationMs = d
@@ -1179,13 +1207,7 @@ private fun PocketApp(player: Player?) {
                                 isPlaying = isPlaying,
                                 bottomPadding = listBottomPadding,
                                 listState = searchListState,
-                                onPlay = { track ->
-                                    if (track.source == TrackSource.YOUTUBE) {
-                                        showFeedback("Pemutaran stream online aktif di Tahap 4")
-                                    } else {
-                                        playFromList(visibleTracks, track)
-                                    }
-                                },
+                                onPlay = { track -> playFromList(visibleTracks, track) },
                                 onToggleLike = ::toggleLike,
                                 onPlayNext = ::playNextFromQueue,
                                 onAddToQueue = ::addToQueueEnd
@@ -1296,6 +1318,7 @@ private fun PocketApp(player: Player?) {
                         val effectiveDuration = durationMs.takeIf { it > 0L } ?: track.durationMs.coerceAtLeast(1L)
                         MiniPlayerCard(
                             track = track,
+                            formatRevision = playbackRevision,
                             isPlaying = isPlaying,
                             progress = (positionMs.toFloat() / effectiveDuration.toFloat()).coerceIn(0f, 1f),
                             compact = compact,
@@ -1382,6 +1405,7 @@ private fun PocketApp(player: Player?) {
                 (currentTrack ?: lastFullTrack)?.let { track ->
                     FullPlayerOverlay(
                         track = track,
+                        formatRevision = playbackRevision,
                         isPlaying = isPlaying,
                         positionMs = positionMs,
                         durationMs = durationMs.takeIf { it > 0L } ?: track.durationMs,
@@ -2936,6 +2960,7 @@ private fun PlayPauseMorphIcon(
 @Composable
 private fun MiniPlayerCard(
     track: AudioTrack,
+    formatRevision: Int,
     isPlaying: Boolean,
     progress: Float,
     compact: Boolean,
@@ -2987,6 +3012,7 @@ private fun MiniPlayerCard(
         ) {
             TrackArtwork(
                 uri = track.uri,
+                artworkUrl = track.artworkUrl,
                 size = artworkSize,
                 corner = artworkSize / 2
             )
@@ -3004,7 +3030,8 @@ private fun MiniPlayerCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${track.artist} · ${track.format}",
+                    text = "${track.artist} · ${remember(track, formatRevision) { streamFormatLabel(track) }}",
+
                     color = Color.White.copy(alpha = 0.72f),
                     style = if (clearTextShadow != null) {
                         MaterialTheme.typography.labelSmall.copy(shadow = clearTextShadow)
@@ -3343,6 +3370,7 @@ private fun LiquidGlassNavBar(
 @Composable
 private fun FullPlayerOverlay(
     track: AudioTrack,
+    formatRevision: Int,
     isPlaying: Boolean,
     positionMs: Long,
     durationMs: Long,
@@ -3548,6 +3576,7 @@ private fun FullPlayerOverlay(
                     ) {
                         TrackArtwork(
                             uri = track.uri,
+                            artworkUrl = track.artworkUrl,
                             size = 248.dp,
                             corner = 24.dp,
                             isActive = isPlaying,
@@ -3657,7 +3686,7 @@ private fun FullPlayerOverlay(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = track.format.uppercase(Locale.ROOT),
+                            text = remember(track, formatRevision) { streamFormatLabel(track) }.uppercase(Locale.ROOT),
                             color = Color.White.copy(alpha = 0.92f),
                             style = if (clearTextShadow != null) {
                                 MaterialTheme.typography.labelSmall.copy(shadow = clearTextShadow)
@@ -4275,6 +4304,7 @@ private fun QueueSheetOverlay(
                     ) {
                         TrackArtwork(
                             uri = synced.uri,
+                            artworkUrl = synced.artworkUrl,
                             size = 40.dp,
                             corner = 11.dp,
                             isActive = true,
@@ -4695,6 +4725,7 @@ private fun QueueSheetOverlay(
                                     ) {
                                         TrackArtwork(
                                             uri = synced.uri,
+                                            artworkUrl = synced.artworkUrl,
                                             size = 36.dp,
                                             corner = 10.dp
                                         )

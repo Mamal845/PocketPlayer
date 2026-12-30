@@ -2,23 +2,35 @@ package com.example.pocketplayer
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
-import android.net.Uri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
-import androidx.media3.common.Player
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 
+@OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
+    private val repository = OnlineMusicRepository()
+    private val retryAttempts = mutableMapOf<String, Int>()
 
-    @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
         try {
@@ -26,8 +38,16 @@ class PlaybackService : MediaSessionService() {
                 .setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                 .build()
-
+            val httpFactory = DefaultHttpDataSource.Factory()
+                .setAllowCrossProtocolRedirects(true)
+                .setConnectTimeoutMs(15_000)
+                .setReadTimeoutMs(15_000)
+            val upstreamFactory = DefaultDataSource.Factory(this, httpFactory)
+            val resolvingFactory = ResolvingDataSource.Factory(upstreamFactory) { dataSpec ->
+                resolveDataSpec(dataSpec)
+            }
             val player = ExoPlayer.Builder(this)
+                .setMediaSourceFactory(DefaultMediaSourceFactory(resolvingFactory))
                 .setAudioAttributes(audioAttributes, true)
                 .setHandleAudioBecomingNoisy(true)
                 .setWakeMode(C.WAKE_MODE_LOCAL)
@@ -35,11 +55,29 @@ class PlaybackService : MediaSessionService() {
 
             player.addListener(object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
-                    // Handled safely
+                    val item = player.currentMediaItem ?: return
+                    val videoId = videoIdFor(item) ?: return
+                    val responseCode = error.findInvalidResponseCode()
+                    if (responseCode != 403 && responseCode != 410) return
+                    val attempts = retryAttempts[videoId] ?: 0
+                    if (attempts >= 1) return
+                    retryAttempts[videoId] = attempts + 1
+                    val position = player.currentPosition
+                    repository.invalidateStream(videoId)
+                    player.seekTo(position)
+                    player.prepare()
+                    player.play()
                 }
 
                 override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                    mediaItem?.let { videoIdFor(it)?.let { id -> retryAttempts.remove(id) } }
                     updateCurrentItemArtwork(player)
+                }
+
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_READY) {
+                        player.currentMediaItem?.let { videoIdFor(it)?.let { id -> retryAttempts.remove(id) } }
+                    }
                 }
             })
 
@@ -52,11 +90,10 @@ class PlaybackService : MediaSessionService() {
                 launchIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-
             mediaSession = MediaSession.Builder(this, player)
                 .setSessionActivity(sessionActivity)
                 .build()
-        } catch (e: Throwable) {
+        } catch (_: Throwable) {
             try {
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -65,41 +102,62 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    private fun resolveDataSpec(dataSpec: DataSpec): DataSpec {
+        if (dataSpec.uri.scheme != "yt") return dataSpec
+        val videoId = dataSpec.uri.getQueryParameter("id")?.takeIf { it.isNotBlank() }
+            ?: throw IOException("Online stream ID kosong")
+        val resolved = try {
+            runBlocking(Dispatchers.IO) {
+                withTimeout(15_000L) { repository.resolveStream(videoId).getOrThrow() }
+            }
+        } catch (error: Throwable) {
+            if (error is IOException) throw error
+            throw IOException("Online stream resolve failed", error)
+        }
+        val scheme = Uri.parse(resolved.url).scheme?.lowercase()
+        if (scheme != "http" && scheme != "https") throw IOException("URL online tidak valid")
+        val headers = resolved.headers.filterKeys { it.isNotBlank() && !it.equals("Range", ignoreCase = true) }
+        return dataSpec.buildUpon()
+            .setUri(Uri.parse(resolved.url))
+            .setHttpRequestHeaders(headers)
+            .build()
+    }
+
+    private fun videoIdFor(item: MediaItem): String? {
+        if (item.localConfiguration?.uri?.scheme != "yt") return null
+        return item.localConfiguration?.uri?.getQueryParameter("id")
+            ?.takeIf { it.isNotBlank() }
+            ?.takeIf { item.mediaId.startsWith("yt_") }
+    }
+
+    private fun PlaybackException.findInvalidResponseCode(): Int? {
+        var current: Throwable? = cause
+        while (current != null) {
+            if (current is HttpDataSource.InvalidResponseCodeException) return current.responseCode
+            current = current.cause
+        }
+        return null
+    }
+
     private fun updateCurrentItemArtwork(player: Player) {
         val currentItem = player.currentMediaItem ?: return
         val extras = currentItem.mediaMetadata.extras ?: return
         val uriStr = extras.getString("track_uri") ?: return
         val trackUri = Uri.parse(uriStr)
+        if (trackUri.scheme == "yt") return
         val artUri = ArtworkProvider.artworkUri(this, trackUri) ?: return
-
-        // If artworkUri is already correct, skip
         if (currentItem.mediaMetadata.artworkUri == artUri) return
-
-        val updatedMetadata = currentItem.mediaMetadata.buildUpon()
-            .setArtworkUri(artUri)
-            .build()
-
-        val updatedItem = currentItem.buildUpon()
-            .setMediaMetadata(updatedMetadata)
-            .build()
-
+        val updatedMetadata = currentItem.mediaMetadata.buildUpon().setArtworkUri(artUri).build()
+        val updatedItem = currentItem.buildUpon().setMediaMetadata(updatedMetadata).build()
         val index = player.currentMediaItemIndex
-        if (index in 0 until player.mediaItemCount) {
-            player.replaceMediaItem(index, updatedItem)
-        }
+        if (index in 0 until player.mediaItemCount) player.replaceMediaItem(index, updatedItem)
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
-        return mediaSession
-    }
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = mediaSession?.player
-        if (player == null || !player.playWhenReady || player.mediaItemCount == 0 ||
-            player.playbackState == Player.STATE_ENDED
-        ) {
-            stopSelf()
-        }
+        if (player == null || !player.playWhenReady || player.mediaItemCount == 0 || player.playbackState == Player.STATE_ENDED) stopSelf()
     }
 
     override fun onDestroy() {
