@@ -4,7 +4,7 @@ import android.net.Uri
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
-import java.nio.charset.Charsets
+import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -34,7 +34,7 @@ internal class OnlineMusicRepository {
     private val streamCache = ConcurrentHashMap<String, ResolvedStream>()
 
     init {
-        initLock.synchronized {
+        synchronized(initLock) {
             if (!initialized) {
                 NewPipe.init(downloader)
                 initialized = true
@@ -82,8 +82,8 @@ internal class OnlineMusicRepository {
             .filter { it.content.isNotBlank() }
             .filter { audioStream ->
                 val format = audioStream.format
-                val name = format.name.lowercase()
-                val mime = format.mimeType.lowercase()
+                val name = format?.name?.lowercase().orEmpty()
+                val mime = format?.mimeType?.lowercase().orEmpty()
                 name.contains("opus") || name.contains("webm") || name.contains("m4a") ||
                     name.contains("mp4") || mime.contains("opus") || mime.contains("webm") ||
                     mime.contains("mp4")
@@ -95,7 +95,7 @@ internal class OnlineMusicRepository {
         ResolvedStream(
             url = stream.content,
             headers = emptyMap(),
-            mimeType = stream.format.mimeType,
+            mimeType = stream.format?.mimeType,
             bitrateKbps = stream.averageBitrate.takeIf { it > 0 }?.div(1_000),
             expiresAtMs = expiresAtMs
         ).also { streamCache[videoId] = it }
@@ -139,11 +139,11 @@ internal class OnlineMusicRepository {
             }
             try {
                 val code = connection.responseCode
-                if (code == HttpURLConnection.HTTP_TOO_MANY_REQUESTS) {
+                if (code == HTTP_TOO_MANY_REQUESTS) {
                     throw ReCaptchaException("HTTP 429 Too Many Requests", connection.url.toString())
                 }
                 val stream = if (code >= HttpURLConnection.HTTP_BAD_REQUEST) connection.errorStream else connection.inputStream
-                val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                val body = stream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty()
                 val headers = connection.headerFields
                     .filterKeys { it != null }
                     .mapKeys { it.key!! }
@@ -159,6 +159,7 @@ internal class OnlineMusicRepository {
         const val TIMEOUT_MS = 15_000
         const val CACHE_BUFFER_MS = 300_000L
         const val FALLBACK_TTL_MS = 3_600_000L
+        const val HTTP_TOO_MANY_REQUESTS = 429
         const val USER_AGENT = "PocketPlayer/1.0 (Android)"
         const val ACCEPT_LANGUAGE = "en-US,en;q=0.9"
         val initLock = Any()
