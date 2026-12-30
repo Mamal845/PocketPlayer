@@ -4,6 +4,7 @@ import android.net.Uri
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.charset.Charsets
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -16,6 +17,7 @@ import org.schabi.newpipe.extractor.downloader.Response
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 import org.schabi.newpipe.extractor.search.SearchInfo
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
+import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 
@@ -78,8 +80,8 @@ internal class OnlineMusicRepository {
         val info = StreamInfo.getInfo(ServiceList.YouTube, watchUrl)
         val stream = info.audioStreams
             .filter { it.content.isNotBlank() }
-            .filter { stream ->
-                val format = stream.format
+            .filter { audioStream ->
+                val format = audioStream.format
                 val name = format.name.lowercase()
                 val mime = format.mimeType.lowercase()
                 name.contains("opus") || name.contains("webm") || name.contains("m4a") ||
@@ -88,10 +90,10 @@ internal class OnlineMusicRepository {
             }
             .maxByOrNull { it.averageBitrate }
             ?: throw IOException("No compatible audio stream for $videoId")
-        val expiresAtMs = Uri.parse(stream.url).getQueryParameter("expire")?.toLongOrNull()
+        val expiresAtMs = Uri.parse(stream.content).getQueryParameter("expire")?.toLongOrNull()
             ?.times(1_000L) ?: now + FALLBACK_TTL_MS
         ResolvedStream(
-            url = stream.url,
+            url = stream.content,
             headers = emptyMap(),
             mimeType = stream.format.mimeType,
             bitrateKbps = stream.averageBitrate.takeIf { it > 0 }?.div(1_000),
