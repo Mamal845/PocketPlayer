@@ -1003,7 +1003,7 @@ internal fun GlassStylePickerOverlay(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier
-                                .liquidClickable(shape = CircleShape, type = LiquidType.PILL, onClick = onScan)
+                                .liquidClickable(shape = CircleShape, type = LiquidType.PILL, onClick = { onScan?.invoke() })
                                 .liquidGlassPill(CircleShape, false)
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1014,7 +1014,7 @@ internal fun GlassStylePickerOverlay(
                         }
                         Row(
                             modifier = Modifier
-                                .liquidClickable(shape = CircleShape, type = LiquidType.PILL, onClick = onPick)
+                                .liquidClickable(shape = CircleShape, type = LiquidType.PILL, onClick = { onPick?.invoke() })
                                 .liquidGlassPill(CircleShape, false)
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
