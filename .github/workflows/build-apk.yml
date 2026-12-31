@@ -74,13 +74,20 @@ jobs:
             echo "Release version code must increase beyond existing tags" >&2
             exit 1
           fi
-          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+          release_lookup=$(mktemp)
+          lookup_status=0
+          gh api --include "repos/Mamal845/PocketPlayer/releases/tags/$TAG_NAME" >"$release_lookup" 2>&1 || lookup_status=$?
+          if (( lookup_status == 0 )); then
             echo "Release already exists" >&2
+            rm -f "$release_lookup"
             exit 1
-          elif [[ $? -ne 1 ]]; then
+          elif ! grep -qE '^HTTP/[0-9.]+ 404([[:space:]]|$)' "$release_lookup"; then
             echo "Unable to verify whether release exists" >&2
+            cat "$release_lookup" >&2
+            rm -f "$release_lookup"
             exit 1
           fi
+          rm -f "$release_lookup"
           echo "version_name=$version_name" >> "$GITHUB_OUTPUT"
           echo "version_code=$current_tag_code" >> "$GITHUB_OUTPUT"
       - name: Decode signing keystore
