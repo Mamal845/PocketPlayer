@@ -50,6 +50,13 @@ internal object UpdateApkValidation {
     fun matchesDownload(receivedId: Long, storedId: Long): Boolean =
         receivedId == storedId && receivedId != DownloadManager.INVALID_ID
 
+    fun destinationFile(localUri: String, destination: File): File? {
+        val uri = runCatching { java.net.URI(localUri) }.getOrNull() ?: return null
+        if (uri.scheme != "file") return null
+        val file = runCatching { File(uri).canonicalFile }.getOrNull() ?: return null
+        return file.takeIf { it == destination.canonicalFile }
+    }
+
     fun result(state: DownloadState, timedOut: Boolean): UpdateDownloadResult = when {
         timedOut && state == DownloadState.RUNNING -> UpdateDownloadResult.TIMEOUT
         state == DownloadState.RUNNING -> UpdateDownloadResult.PENDING
@@ -116,16 +123,10 @@ internal class AppUpdateManager(private val context: Context) {
                 else -> Unit
             }
             val localUri = it.getString(it.getColumnIndexOrThrow(DownloadManager.COLUMN_LOCAL_URI)) ?: return UpdateDownloadResult.NOT_FOUND
-            val uri = Uri.parse(localUri)
-            if (uri.scheme != "file" && uri.scheme != "content") return UpdateDownloadResult.NOT_FOUND
             val downloadsDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)?.canonicalFile ?: return UpdateDownloadResult.NOT_FOUND
-            val file = when (uri.scheme) {
-                "file" -> uri.path?.let(::File)?.canonicalFile
-                "content" -> uri.lastPathSegment?.let { segment -> File(downloadsDir, segment).canonicalFile }
-                else -> null
-            } ?: return UpdateDownloadResult.NOT_FOUND
-            val destinationRoot = downloadsDir
-            if (file.parentFile != destinationRoot || file.name != "pocketplayer-$expectedVersion.apk" || !file.isFile) return UpdateDownloadResult.NOT_FOUND
+            val destination = File(downloadsDir, "pocketplayer-$expectedVersion.apk").canonicalFile
+            val file = UpdateApkValidation.destinationFile(localUri, destination) ?: return UpdateDownloadResult.NOT_FOUND
+            if (file.parentFile != downloadsDir || !file.isFile) return UpdateDownloadResult.NOT_FOUND
             if (expectedSize <= 0L || file.length() != expectedSize) return UpdateDownloadResult.INVALID_SIZE
             if (!UpdateApkValidation.checksumMatches(expectedHash, sha256(file))) return UpdateDownloadResult.INVALID_CHECKSUM
             val packageInfo = context.packageManager.getPackageArchiveInfo(file.path, 0) ?: return UpdateDownloadResult.INVALID_PACKAGE

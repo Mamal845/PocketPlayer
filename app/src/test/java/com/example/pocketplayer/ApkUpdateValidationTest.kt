@@ -3,7 +3,9 @@ package com.example.pocketplayer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
 import org.junit.Test
+import java.io.File
 
 class ApkUpdateValidationTest {
     @Test
@@ -15,6 +17,14 @@ class ApkUpdateValidationTest {
         assertFalse(UpdateApkValidation.checksumMatches("a".repeat(64), "b".repeat(64)))
         assertFalse(UpdateApkValidation.accepts(42L, 42L, 42L, 42L, "com.other.app", "com.example.pocketplayer"))
         assertFalse(UpdateApkValidation.accepts(42L, 42L, 0L, 0L, "com.example.pocketplayer", "com.example.pocketplayer"))
+    }
+
+    @Test
+    fun rejectsContentUriThatCannotBeProvenToNameDestination() {
+        val destination = File("C:/app/files/Download/pocketplayer-42.apk")
+        assertNull(UpdateApkValidation.destinationFile("content://downloads/777", destination))
+        assertNull(UpdateApkValidation.destinationFile("file:///C:/app/files/Download/other.apk", destination))
+        assertEquals(destination.canonicalFile, UpdateApkValidation.destinationFile(destination.toURI().toString(), destination))
     }
 
     @Test
