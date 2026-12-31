@@ -43,8 +43,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-// Uses SF Pro when the platform provides it; Android falls back to its system sans safely.
-internal val PocketFontFamily: FontFamily = FontFamily("SF Pro")
+// SF Pro is not bundled; system sans preserves the requested iOS-like readability without an unlicensed asset.
+internal val PocketFontFamily: FontFamily = FontFamily.SansSerif
 
 internal val PocketTypography = Typography(
     displayLarge = TextStyle(fontFamily = PocketFontFamily, fontWeight = FontWeight.Bold, fontSize = 34.sp, lineHeight = 40.sp, letterSpacing = (-0.8).sp),

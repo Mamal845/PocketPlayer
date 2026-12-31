@@ -6,6 +6,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -115,12 +116,9 @@ internal class OnlineMusicRepository {
         try {
             if (connection.responseCode !in 200..299) return@safeIoCall LyricsData.None
             val body = connection.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
-            val synced = Regex("\\\"syncedLyrics\\\"\\s*:\\s*\\\"((?:\\\\.|[^\\\"])*)\\\"").find(body)?.groupValues?.get(1)
-                ?.replace("\\\\n", "\\n")
-                ?.replace("\\\\\\\"", "\\\"")
-            val plain = Regex("\\\"plainLyrics\\\"\\s*:\\s*\\\"((?:\\\\.|[^\\\"])*)\\\"").find(body)?.groupValues?.get(1)
-                ?.replace("\\\\n", "\\n")
-                ?.replace("\\\\\\\"", "\\\"")
+            val json = JSONObject(body)
+            val synced = json.optString("syncedLyrics").takeIf { it.isNotBlank() }
+            val plain = json.optString("plainLyrics").takeIf { it.isNotBlank() }
             MetadataLoader.parseLyricsPayload(synced ?: plain)
         } finally {
             connection.disconnect()

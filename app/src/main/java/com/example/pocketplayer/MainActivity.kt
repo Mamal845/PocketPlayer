@@ -89,6 +89,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -146,6 +147,8 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -199,7 +202,7 @@ private fun streamFormatLabel(track: AudioTrack, stream: ResolvedStream? = track
         mime.contains("mp4") || mime.contains("mp4a") || mime.contains("aac") -> "M4A"
         else -> return "STREAM"
     }
-    return stream.bitrateKbps?.takeIf { it > 0 }?.let { "$base Â· $it kbps" } ?: base
+    return stream.bitrateKbps?.takeIf { it > 0 }?.let { "$base · $it kbps" } ?: base
 }
 
 @Immutable
@@ -1933,7 +1936,7 @@ private fun HomeTab(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(text = "ðŸ”¥", fontSize = 14.sp)
+                            Text(text = "🔥", fontSize = 14.sp)
                             Text(
                                 text = "5 day streak",
                                 color = Color.White,
@@ -2693,7 +2696,7 @@ private fun TrackRowCard(
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = "Â· ${track.artist}",
+                    text = "· ${track.artist}",
                     color = Color.White.copy(alpha = 0.54f),
                     style = MaterialTheme.typography.labelMedium,
                     maxLines = 1,
@@ -3009,7 +3012,7 @@ private fun MiniPlayerCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${track.artist} Â· ${remember(track, formatRevision) { streamFormatLabel(track) }}",
+                    text = "${track.artist} · ${remember(track, formatRevision) { streamFormatLabel(track) }}",
 
                     color = Color.White.copy(alpha = 0.72f),
                     style = if (clearTextShadow != null) {
@@ -3977,8 +3980,10 @@ private fun FullPlayerLyricsView(
                 lyrics.lines.indexOfLast { it.timeMs <= positionMs }
             }
 
-            LaunchedEffect(activeIndex) {
-                if (activeIndex >= 0) {
+                    var lastAutoScrolledIndex by remember { mutableIntStateOf(-1) }
+            LaunchedEffect(activeIndex, isPlaying) {
+                if (isPlaying && activeIndex >= 0 && activeIndex != lastAutoScrolledIndex) {
+                    lastAutoScrolledIndex = activeIndex
                     listState.animateScrollToItem((activeIndex - 1).coerceAtLeast(0))
                 }
             }
@@ -4052,6 +4057,12 @@ private fun FullPlayerLyricsView(
                                 Text(
                                     text = word.text,
                                     color = wordColor,
+                                    style = LocalTextStyle.current.copy(
+                                        shadow = if (wordActive) Shadow(
+                                            color = AccentSky.copy(alpha = 0.9f),
+                                            blurRadius = 18f
+                                        ) else null
+                                    ),
                                     fontSize = 19.sp,
                                     fontWeight = if (wordActive) FontWeight.Bold else if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
                                     softWrap = false,
@@ -4312,7 +4323,7 @@ private fun QueueSheetOverlay(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "${synced.artist} Â· ${formatDuration(synced.durationMs)}",
+                                text = "${synced.artist} · ${formatDuration(synced.durationMs)}",
                                 color = Color.White.copy(alpha = 0.62f),
                                 style = MaterialTheme.typography.labelSmall,
                                 maxLines = 1,
@@ -4325,7 +4336,7 @@ private fun QueueSheetOverlay(
                 }
 
                 Text(
-                    text = if (shuffleEnabled) "Up Next (${upNextIndexed.size}) Â· Matikan shuffle untuk atur urutan" else "Up Next (${upNextIndexed.size})",
+                    text = if (shuffleEnabled) "Up Next (${upNextIndexed.size}) · Matikan shuffle untuk atur urutan" else "Up Next (${upNextIndexed.size})",
                     color = Color.White.copy(alpha = 0.85f),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold
@@ -4341,7 +4352,7 @@ private fun QueueSheetOverlay(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "No upcoming tracks. Use â‹® on any track to Play Next or Add to Queue.",
+                            text = "No upcoming tracks. Use ⋮ on any track to Play Next or Add to Queue.",
                             color = Color.White.copy(alpha = 0.56f),
                             style = MaterialTheme.typography.bodySmall
                         )
@@ -4730,7 +4741,7 @@ private fun QueueSheetOverlay(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
-                                                text = "${synced.artist} Â· ${formatDuration(synced.durationMs)}",
+                                                text = "${synced.artist} · ${formatDuration(synced.durationMs)}",
                                                 color = Color.White.copy(alpha = 0.54f),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 maxLines = 1,
