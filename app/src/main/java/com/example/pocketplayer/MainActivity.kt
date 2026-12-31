@@ -559,12 +559,13 @@ private fun PocketApp(player: Player?) {
     var positionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var toastMessage by remember { mutableStateOf<String?>(null) }
+    fun showFeedback(msg: String) { toastMessage = msg }
     var playbackRevision by remember { mutableIntStateOf(0) }
     var updateManifest by remember { mutableStateOf<UpdateManifest?>(null) }
     var updateBusy by remember { mutableStateOf(false) }
-    var updateDownloadId by remember { mutableLongStateOf(DownloadManager.INVALID_ID) }
+    var updateDownloadId by remember { mutableLongStateOf(INVALID_DOWNLOAD_ID) }
     var updateCompletionCheck by remember { mutableIntStateOf(0) }
-    var handledUpdateId by remember { mutableLongStateOf(DownloadManager.INVALID_ID) }
+    var handledUpdateId by remember { mutableLongStateOf(INVALID_DOWNLOAD_ID) }
     val updateManager = remember { AppUpdateManager(context) }
 
     var playlists by remember { mutableStateOf(loadPlaylists(context)) }
@@ -615,7 +616,7 @@ private fun PocketApp(player: Player?) {
     }
 
     fun handleUpdateDownload(id: Long) {
-        if (id == DownloadManager.INVALID_ID || id == handledUpdateId) return
+        if (id == INVALID_DOWNLOAD_ID || id == handledUpdateId) return
         scope.launch {
             val result = withContext(Dispatchers.IO) { updateManager.handleDownload(id) }
             when (result) {
@@ -626,7 +627,7 @@ private fun PocketApp(player: Player?) {
                         updateBusy = false
                         updateManifest = null
                     } else {
-                        handledUpdateId = DownloadManager.INVALID_ID
+                        handledUpdateId = INVALID_DOWNLOAD_ID
                         updateBusy = false
                         showFeedback("Cannot open installer; check install permission in Settings")
                     }
@@ -640,7 +641,7 @@ private fun PocketApp(player: Player?) {
     DisposableEffect(context) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(receiverContext: Context, intent: Intent) {
-                val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, DownloadManager.INVALID_ID)
+                val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, INVALID_DOWNLOAD_ID)
                 if (id == updateManager.currentDownloadId()) handleUpdateDownload(id)
             }
         }
@@ -795,10 +796,6 @@ private fun PocketApp(player: Player?) {
     val currentTrackId = currentTrack?.id
     var lastFullTrack by remember { mutableStateOf(currentTrack) }
     if (currentTrack != null) lastFullTrack = currentTrack
-
-    fun showFeedback(msg: String) {
-        toastMessage = msg
-    }
 
     LaunchedEffect(toastMessage) {
         if (toastMessage != null) {

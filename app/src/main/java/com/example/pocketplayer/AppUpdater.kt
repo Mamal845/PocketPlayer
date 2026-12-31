@@ -45,6 +45,8 @@ internal enum class UpdateDownloadResult {
 
 internal enum class DownloadState { RUNNING, SUCCESSFUL, FAILED, CANCELLED }
 
+internal const val INVALID_DOWNLOAD_ID = -1L
+
 internal object UpdateApkValidation {
     fun accepts(manifestVersion: Long, apkVersion: Long, expectedSize: Long, actualSize: Long, apkPackage: String, appPackage: String): Boolean =
         manifestVersion > 0L && apkVersion == manifestVersion && expectedSize > 0L && actualSize == expectedSize && apkPackage == appPackage
@@ -53,7 +55,7 @@ internal object UpdateApkValidation {
         expected.matches(Regex("[0-9a-fA-F]{64}")) && expected.equals(actual, ignoreCase = true)
 
     fun matchesDownload(receivedId: Long, storedId: Long): Boolean =
-        receivedId == storedId && receivedId != DownloadManager.INVALID_ID
+        receivedId == storedId && receivedId != INVALID_DOWNLOAD_ID
 
     fun destinationFile(localUri: String, destination: File): File? {
         val uri = runCatching { java.net.URI(localUri) }.getOrNull() ?: return null
@@ -81,7 +83,7 @@ internal class AppUpdateManager(private val context: Context) {
         else require(downloadsDir.mkdirs()) { "cannot create update storage" }
         val destination = File(downloadsDir, "pocketplayer-${manifest.versionCode}.apk").canonicalFile
         require(destination.parentFile == downloadsDir) { "invalid update destination" }
-        val id = SystemClock.elapsedRealtime().takeIf { it != DownloadManager.INVALID_ID } ?: 1L
+        val id = SystemClock.elapsedRealtime().takeIf { it != INVALID_DOWNLOAD_ID } ?: 1L
         prefs.edit()
             .putLong(KEY_DOWNLOAD_ID, id)
             .putLong(KEY_VERSION, manifest.versionCode)
@@ -105,12 +107,12 @@ internal class AppUpdateManager(private val context: Context) {
     }
 
     fun handleDownload(id: Long): UpdateDownloadResult {
-        val storedId = prefs.getLong(KEY_DOWNLOAD_ID, DownloadManager.INVALID_ID)
+        val storedId = prefs.getLong(KEY_DOWNLOAD_ID, INVALID_DOWNLOAD_ID)
         val expectedVersion = prefs.getLong(KEY_VERSION, -1L)
         val expectedSize = prefs.getLong(KEY_SIZE, -1L)
         val expectedHash = prefs.getString(KEY_HASH, null) ?: return UpdateDownloadResult.NOT_FOUND
         val expectedPackage = prefs.getString(KEY_PACKAGE, null) ?: return UpdateDownloadResult.NOT_FOUND
-        if (id != storedId || id == DownloadManager.INVALID_ID) return UpdateDownloadResult.NOT_FOUND
+        if (id != storedId || id == INVALID_DOWNLOAD_ID) return UpdateDownloadResult.NOT_FOUND
         val status = when (prefs.getString(KEY_STATUS, null)) {
             STATUS_RUNNING -> DownloadState.RUNNING
             STATUS_SUCCESSFUL -> DownloadState.SUCCESSFUL
@@ -169,14 +171,14 @@ internal class AppUpdateManager(private val context: Context) {
         }
     }
 
-    fun currentDownloadId(): Long = prefs.getLong(KEY_DOWNLOAD_ID, DownloadManager.INVALID_ID)
+    fun currentDownloadId(): Long = prefs.getLong(KEY_DOWNLOAD_ID, INVALID_DOWNLOAD_ID)
 
     fun updateFile(): File? = prefs.getLong(KEY_VERSION, -1L).takeIf { it > 0L }?.let { version ->
         context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)?.let { File(it, "pocketplayer-$version.apk") }
     }
 
     fun clearDownload(id: Long) {
-        if (prefs.getLong(KEY_DOWNLOAD_ID, DownloadManager.INVALID_ID) != id) return
+        if (prefs.getLong(KEY_DOWNLOAD_ID, INVALID_DOWNLOAD_ID) != id) return
         prefs.edit().remove(KEY_DOWNLOAD_ID).remove(KEY_VERSION).remove(KEY_SIZE).remove(KEY_HASH).remove(KEY_PACKAGE).remove(KEY_STARTED).apply()
     }
 
@@ -214,6 +216,7 @@ internal object AppUpdaterMetadata {
     private const val maxRedirects = 5
     private const val timeoutMs = 10_000
     private const val maxMetadataBytes = 64 * 1024
+    internal const val INVALID_DOWNLOAD_ID = -1L
     internal const val MAX_APK_SIZE_BYTES = 200L * 1024 * 1024
     private val allowedHosts = setOf(
         "api.github.com",
@@ -364,7 +367,7 @@ internal object AppUpdaterMetadata {
                         bytes.write(buffer, 0, count)
                     }
                 }
-                        return bytes.toString(Charsets.UTF_8.name())
+                return bytes.toString(Charsets.UTF_8.name())
             } finally {
                 connection.disconnect()
             }
