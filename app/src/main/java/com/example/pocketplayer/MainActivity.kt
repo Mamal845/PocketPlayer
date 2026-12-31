@@ -1,9 +1,13 @@
 package com.example.pocketplayer
 
 import android.Manifest
+import android.app.DownloadManager
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.ContentUris
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -84,9 +88,13 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
@@ -475,6 +483,27 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
+private fun UpdateDialog(
+    manifest: UpdateManifest,
+    busy: Boolean,
+    onUpdate: () -> Unit,
+    onLater: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = { if (!manifest.mandatory && !busy) onLater() },
+        title = { Text("PocketPlayer ${manifest.versionName}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(manifest.changelog.ifBlank { "A new version is available." })
+                if (busy) CircularProgressIndicator()
+            }
+        },
+        confirmButton = { Button(onClick = onUpdate, enabled = !busy) { Text(if (busy) "Downloading…" else "Update") } },
+        dismissButton = if (manifest.mandatory) null else ({ TextButton(onClick = onLater, enabled = !busy) { Text("Later") } })
+    )
+}
+
+@Composable
 private fun PocketApp(player: Player?) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -531,6 +560,12 @@ private fun PocketApp(player: Player?) {
     var durationMs by remember { mutableLongStateOf(0L) }
     var toastMessage by remember { mutableStateOf<String?>(null) }
     var playbackRevision by remember { mutableIntStateOf(0) }
+    var updateManifest by remember { mutableStateOf<UpdateManifest?>(null) }
+    var updateBusy by remember { mutableStateOf(false) }
+    var updateDownloadId by remember { mutableLongStateOf(DownloadManager.INVALID_ID) }
+    var updateCompletionCheck by remember { mutableIntStateOf(0) }
+    var handledUpdateId by remember { mutableLongStateOf(DownloadManager.INVALID_ID) }
+    val updateManager = remember { AppUpdateManager(context) }
 
     var playlists by remember { mutableStateOf(loadPlaylists(context)) }
     var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
@@ -576,6 +611,60 @@ private fun PocketApp(player: Player?) {
             if (OnlineMusicRepository.getCachedStreamShared(videoId) == null) {
                 onlineMusicRepository.resolveStream(videoId)
             }
+        }
+    }
+
+    fun handleUpdateDownload(id: Long) {
+        if (id == DownloadManager.INVALID_ID || id == handledUpdateId) return
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { updateManager.handleDownload(id) }
+            when (result) {
+                UpdateDownloadResult.SUCCESS -> {
+                    handledUpdateId = id
+                    val file = updateManager.updateFile()
+                    if (file == null || !updateManager.install(file)) showFeedback("Cannot open installer; check install permission in Settings")
+                }
+                UpdateDownloadResult.PENDING -> Unit
+                else -> { handledUpdateId = id; updateBusy = false; showFeedback("Update download failed") }
+            }
+        }
+    }
+
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(receiverContext: Context, intent: Intent) {
+                val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, DownloadManager.INVALID_ID)
+                if (id == updateManager.currentDownloadId()) handleUpdateDownload(id)
+            }
+        }
+        val filter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
+        if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        else @Suppress("DEPRECATION") context.registerReceiver(receiver, filter)
+        onDispose { context.unregisterReceiver(receiver) }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) updateCompletionCheck++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(updateCompletionCheck) {
+        handleUpdateDownload(updateManager.currentDownloadId())
+    }
+
+    LaunchedEffect(Unit) {
+        updateDownloadId = updateManager.currentDownloadId()
+        val result = AppUpdaterMetadata.fetchLatestUpdate().getOrNull()
+        if (result != null) {
+            val installed = withContext(Dispatchers.IO) {
+                val info = context.packageManager.getPackageInfo(context.packageName, 0)
+                if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+            }
+            if (result.versionCode > installed) updateManifest = result
         }
     }
 
@@ -1531,6 +1620,24 @@ private fun PocketApp(player: Player?) {
                         deleteTargetPlaylist = null
                     },
                     onDismiss = { deleteTargetPlaylist = null }
+                )
+            }
+
+            updateManifest?.let { manifest ->
+                UpdateDialog(
+                    manifest = manifest,
+                    busy = updateBusy,
+                    onUpdate = {
+                        updateBusy = true
+                        scope.launch {
+                            runCatching {
+                                val id = withContext(Dispatchers.IO) { updateManager.enqueue(manifest) }
+                                updateDownloadId = id
+                                id
+                            }.onFailure { updateBusy = false; showFeedback("Update download failed") }
+                        }
+                    },
+                    onLater = { updateManifest = null }
                 )
             }
 

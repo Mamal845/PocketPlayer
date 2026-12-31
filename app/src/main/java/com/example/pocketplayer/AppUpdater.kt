@@ -1,9 +1,12 @@
 package com.example.pocketplayer
 
 import android.app.DownloadManager
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.provider.Settings
 import android.os.Environment
 import android.os.SystemClock
 import kotlinx.coroutines.Dispatchers
@@ -138,6 +141,41 @@ internal class AppUpdateManager(private val context: Context) {
             if (downloadedVersion <= installedVersion) return UpdateDownloadResult.INVALID_VERSION
             return UpdateDownloadResult.SUCCESS
         }
+    }
+
+    fun install(file: File): Boolean {
+        require(file.isFile && file.canonicalPath.startsWith(
+            requireNotNull(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)).canonicalPath + File.separator
+        )) { "update file is outside app update storage" }
+        if (android.os.Build.VERSION.SDK_INT >= 26 && !context.packageManager.canRequestPackageInstalls()) {
+            return try {
+                context.startActivity(
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+                false
+            } catch (_: ActivityNotFoundException) {
+                false
+            }
+        }
+        return try {
+            val uri = androidx.core.content.FileProvider.getUriForFile(
+                context, "${context.packageName}.fileprovider", file
+            )
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        }
+    }
+
+    fun currentDownloadId(): Long = prefs.getLong(KEY_DOWNLOAD_ID, DownloadManager.INVALID_ID)
+
+    fun updateFile(): File? = prefs.getLong(KEY_VERSION, -1L).takeIf { it > 0L }?.let { version ->
+        context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)?.let { File(it, "pocketplayer-$version.apk") }
     }
 
     fun clearDownload(id: Long) {
