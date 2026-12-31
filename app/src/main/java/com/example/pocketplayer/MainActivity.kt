@@ -2805,7 +2805,7 @@ internal fun TrackArtwork(
     artworkUrl: String? = null
 ) {
     val context = LocalContext.current
-    val targetMaxDimPx = if (size <= 140.dp) 512 else 1024
+    val targetMaxDimPx = if (size <= 140.dp) 512 else 1536
     val includePalette = false
     val remoteArtworkUrl = artworkUrl?.trim()?.takeIf { it.isNotEmpty() }
     val cachedArtwork = remember(uri, remoteArtworkUrl, targetMaxDimPx, includePalette) {
@@ -3630,11 +3630,18 @@ private fun FullPlayerOverlay(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = subtitleText,
+                            text = track.title,
                             color = Color.White,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            fontStyle = FontStyle.Italic,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = subtitleText,
+                            color = Color.White.copy(alpha = 0.62f),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
