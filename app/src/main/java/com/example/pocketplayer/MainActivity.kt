@@ -3584,6 +3584,7 @@ private fun FullPlayerOverlay(
                 } else {
                     FullPlayerLyricsView(
                         lyrics = lyricsData,
+                        isPlaying = isPlaying,
                         positionMs = positionMs,
                         onSeek = onSeek
                     )
@@ -3919,6 +3920,7 @@ private fun LiquidGlassSeekBar(
 @Composable
 private fun FullPlayerLyricsView(
     lyrics: LyricsData,
+    isPlaying: Boolean,
     positionMs: Long,
     onSeek: (Long) -> Unit
 ) {
