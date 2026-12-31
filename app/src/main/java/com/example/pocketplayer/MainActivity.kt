@@ -620,9 +620,16 @@ private fun PocketApp(player: Player?) {
             val result = withContext(Dispatchers.IO) { updateManager.handleDownload(id) }
             when (result) {
                 UpdateDownloadResult.SUCCESS -> {
-                    handledUpdateId = id
                     val file = updateManager.updateFile()
-                    if (file == null || !updateManager.install(file)) showFeedback("Cannot open installer; check install permission in Settings")
+                    if (file != null && updateManager.install(file)) {
+                        handledUpdateId = id
+                        updateBusy = false
+                        updateManifest = null
+                    } else {
+                        handledUpdateId = DownloadManager.INVALID_ID
+                        updateBusy = false
+                        showFeedback("Cannot open installer; check install permission in Settings")
+                    }
                 }
                 UpdateDownloadResult.PENDING -> Unit
                 else -> { handledUpdateId = id; updateBusy = false; showFeedback("Update download failed") }
