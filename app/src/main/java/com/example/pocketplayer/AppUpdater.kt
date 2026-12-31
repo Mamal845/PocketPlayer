@@ -15,6 +15,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
@@ -71,35 +72,35 @@ internal object UpdateApkValidation {
 }
 
 internal class AppUpdateManager(private val context: Context) {
-    private val downloadManager = context.getSystemService(DownloadManager::class.java)
     private val prefs = context.getSharedPreferences("app_update", Context.MODE_PRIVATE)
 
     fun enqueue(manifest: UpdateManifest): Long {
         require(manifest.versionCode > 0L && manifest.sizeBytes > 0L && manifest.sha256.matches(Regex("[0-9a-fA-F]{64}")))
-        val downloadUrl = AppUpdaterMetadata.resolveDownloadUrl(manifest.apkUrl)
         val downloadsDir = requireNotNull(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)) { "update storage unavailable" }.canonicalFile
         if (downloadsDir.exists()) require(downloadsDir.isDirectory) { "update storage is not a directory" }
         else require(downloadsDir.mkdirs()) { "cannot create update storage" }
         val destination = File(downloadsDir, "pocketplayer-${manifest.versionCode}.apk").canonicalFile
         require(destination.parentFile == downloadsDir) { "invalid update destination" }
-        val id = downloadManager.enqueue(
-            DownloadManager.Request(Uri.parse(downloadUrl.toString()))
-                .setTitle("PocketPlayer update ${manifest.versionName}")
-                .setDescription("Downloading update")
-                .setMimeType("application/vnd.android.package-archive")
-                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                .setAllowedOverMetered(true)
-                .setAllowedOverRoaming(false)
-                .setDestinationUri(Uri.fromFile(destination))
-        )
+        val id = SystemClock.elapsedRealtime().takeIf { it != DownloadManager.INVALID_ID } ?: 1L
         prefs.edit()
             .putLong(KEY_DOWNLOAD_ID, id)
             .putLong(KEY_VERSION, manifest.versionCode)
             .putLong(KEY_SIZE, manifest.sizeBytes)
             .putString(KEY_HASH, manifest.sha256.lowercase())
             .putString(KEY_PACKAGE, context.packageName)
+            .putString(KEY_STATUS, STATUS_RUNNING)
             .putLong(KEY_STARTED, SystemClock.elapsedRealtime())
             .apply()
+        val temp = File(downloadsDir, ".pocketplayer-$manifest.versionCode.apk.download")
+        try {
+            AppUpdaterMetadata.downloadApk(manifest.apkUrl, temp, manifest.sizeBytes)
+            require(temp.renameTo(destination)) { "cannot finalize update download" }
+            prefs.edit().putString(KEY_STATUS, STATUS_SUCCESSFUL).apply()
+        } catch (_: Exception) {
+            temp.delete()
+            prefs.edit().putString(KEY_STATUS, STATUS_FAILED).apply()
+        }
+        context.sendBroadcast(Intent(DownloadManager.ACTION_DOWNLOAD_COMPLETE).putExtra(DownloadManager.EXTRA_DOWNLOAD_ID, id))
         return id
     }
 
@@ -109,40 +110,34 @@ internal class AppUpdateManager(private val context: Context) {
         val expectedSize = prefs.getLong(KEY_SIZE, -1L)
         val expectedHash = prefs.getString(KEY_HASH, null) ?: return UpdateDownloadResult.NOT_FOUND
         val expectedPackage = prefs.getString(KEY_PACKAGE, null) ?: return UpdateDownloadResult.NOT_FOUND
-        if (!UpdateApkValidation.matchesDownload(id, storedId)) return UpdateDownloadResult.NOT_FOUND
-        val cursor = downloadManager.query(DownloadManager.Query().setFilterById(id)) ?: return UpdateDownloadResult.NOT_FOUND
-        cursor.use {
-            if (!it.moveToFirst()) return UpdateDownloadResult.CANCELLED
-            val status = when (it.getInt(it.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))) {
-                DownloadManager.STATUS_SUCCESSFUL -> DownloadState.SUCCESSFUL
-                DownloadManager.STATUS_FAILED -> DownloadState.FAILED
-                DownloadManager.STATUS_PENDING, DownloadManager.STATUS_RUNNING, DownloadManager.STATUS_PAUSED -> DownloadState.RUNNING
-                else -> DownloadState.CANCELLED
-            }
-            val timedOut = status == DownloadState.RUNNING && SystemClock.elapsedRealtime() - prefs.getLong(KEY_STARTED, SystemClock.elapsedRealtime()) >= DOWNLOAD_TIMEOUT_MS
-            when (UpdateApkValidation.result(status, timedOut)) {
-                UpdateDownloadResult.PENDING -> return UpdateDownloadResult.PENDING
-                UpdateDownloadResult.TIMEOUT -> { downloadManager.remove(id); return UpdateDownloadResult.TIMEOUT }
-                UpdateDownloadResult.FAILED -> return UpdateDownloadResult.FAILED
-                UpdateDownloadResult.CANCELLED -> return UpdateDownloadResult.CANCELLED
-                else -> Unit
-            }
-            val localUri = it.getString(it.getColumnIndexOrThrow(DownloadManager.COLUMN_LOCAL_URI)) ?: return UpdateDownloadResult.NOT_FOUND
-            val downloadsDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)?.canonicalFile ?: return UpdateDownloadResult.NOT_FOUND
-            val destination = File(downloadsDir, "pocketplayer-$expectedVersion.apk").canonicalFile
-            val file = UpdateApkValidation.destinationFile(localUri, destination) ?: return UpdateDownloadResult.NOT_FOUND
-            if (file.parentFile != downloadsDir || !file.isFile) return UpdateDownloadResult.NOT_FOUND
-            if (expectedSize <= 0L || file.length() != expectedSize) return UpdateDownloadResult.INVALID_SIZE
-            if (!UpdateApkValidation.checksumMatches(expectedHash, sha256(file))) return UpdateDownloadResult.INVALID_CHECKSUM
-            val packageInfo = context.packageManager.getPackageArchiveInfo(file.path, 0) ?: return UpdateDownloadResult.INVALID_PACKAGE
-            if (packageInfo.packageName != expectedPackage || expectedPackage != context.packageName) return UpdateDownloadResult.INVALID_PACKAGE
-            val downloadedVersion = if (android.os.Build.VERSION.SDK_INT >= 28) packageInfo.longVersionCode else packageInfo.versionCode.toLong()
-            if (downloadedVersion != expectedVersion) return UpdateDownloadResult.INVALID_VERSION
-            val installed = context.packageManager.getPackageInfo(context.packageName, 0)
-            val installedVersion = if (android.os.Build.VERSION.SDK_INT >= 28) installed.longVersionCode else installed.versionCode.toLong()
-            if (downloadedVersion <= installedVersion) return UpdateDownloadResult.INVALID_VERSION
-            return UpdateDownloadResult.SUCCESS
+        if (id != storedId || id == DownloadManager.INVALID_ID) return UpdateDownloadResult.NOT_FOUND
+        val status = when (prefs.getString(KEY_STATUS, null)) {
+            STATUS_RUNNING -> DownloadState.RUNNING
+            STATUS_SUCCESSFUL -> DownloadState.SUCCESSFUL
+            STATUS_FAILED -> DownloadState.FAILED
+            else -> return UpdateDownloadResult.CANCELLED
         }
+        val timedOut = status == DownloadState.RUNNING && SystemClock.elapsedRealtime() - prefs.getLong(KEY_STARTED, SystemClock.elapsedRealtime()) >= DOWNLOAD_TIMEOUT_MS
+        when (UpdateApkValidation.result(status, timedOut)) {
+            UpdateDownloadResult.PENDING -> return UpdateDownloadResult.PENDING
+            UpdateDownloadResult.TIMEOUT -> { prefs.edit().putString(KEY_STATUS, STATUS_CANCELLED).apply(); return UpdateDownloadResult.TIMEOUT }
+            UpdateDownloadResult.FAILED -> return UpdateDownloadResult.FAILED
+            UpdateDownloadResult.CANCELLED -> return UpdateDownloadResult.CANCELLED
+            else -> Unit
+        }
+        val downloadsDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)?.canonicalFile ?: return UpdateDownloadResult.NOT_FOUND
+        val destination = File(downloadsDir, "pocketplayer-$expectedVersion.apk").canonicalFile
+        val file = destination.takeIf { it.parentFile == downloadsDir && it.isFile } ?: return UpdateDownloadResult.NOT_FOUND
+        if (expectedSize <= 0L || file.length() != expectedSize) return UpdateDownloadResult.INVALID_SIZE
+        if (!UpdateApkValidation.checksumMatches(expectedHash, sha256(file))) return UpdateDownloadResult.INVALID_CHECKSUM
+        val packageInfo = context.packageManager.getPackageArchiveInfo(file.path, 0) ?: return UpdateDownloadResult.INVALID_PACKAGE
+        if (packageInfo.packageName != expectedPackage || expectedPackage != context.packageName) return UpdateDownloadResult.INVALID_PACKAGE
+        val downloadedVersion = if (android.os.Build.VERSION.SDK_INT >= 28) packageInfo.longVersionCode else packageInfo.versionCode.toLong()
+        if (downloadedVersion != expectedVersion) return UpdateDownloadResult.INVALID_VERSION
+        val installed = context.packageManager.getPackageInfo(context.packageName, 0)
+        val installedVersion = if (android.os.Build.VERSION.SDK_INT >= 28) installed.longVersionCode else installed.versionCode.toLong()
+        if (downloadedVersion <= installedVersion) return UpdateDownloadResult.INVALID_VERSION
+        return UpdateDownloadResult.SUCCESS
     }
 
     fun install(file: File): Boolean {
@@ -182,7 +177,6 @@ internal class AppUpdateManager(private val context: Context) {
 
     fun clearDownload(id: Long) {
         if (prefs.getLong(KEY_DOWNLOAD_ID, DownloadManager.INVALID_ID) != id) return
-        downloadManager.remove(id)
         prefs.edit().remove(KEY_DOWNLOAD_ID).remove(KEY_VERSION).remove(KEY_SIZE).remove(KEY_HASH).remove(KEY_PACKAGE).remove(KEY_STARTED).apply()
     }
 
@@ -206,6 +200,11 @@ internal class AppUpdateManager(private val context: Context) {
         const val KEY_HASH = "sha256"
         const val KEY_PACKAGE = "package_name"
         const val KEY_STARTED = "started_at"
+        const val KEY_STATUS = "status"
+        const val STATUS_RUNNING = "running"
+        const val STATUS_SUCCESSFUL = "successful"
+        const val STATUS_FAILED = "failed"
+        const val STATUS_CANCELLED = "cancelled"
         const val DOWNLOAD_TIMEOUT_MS = 30L * 60L * 1000L
     }
 }
@@ -265,7 +264,7 @@ internal object AppUpdaterMetadata {
         return url
     }
 
-    internal fun resolveDownloadUrl(initialUrl: URL): URL {
+    internal fun downloadApk(initialUrl: URL, destination: File, expectedSize: Long) {
         var url = validateRedirect(initialUrl)
         repeat(maxRedirects + 1) { attempt ->
             val connection = (url.openConnection() as HttpURLConnection).apply {
@@ -273,7 +272,6 @@ internal object AppUpdaterMetadata {
                 connectTimeout = timeoutMs
                 readTimeout = timeoutMs
                 requestMethod = "GET"
-                setRequestProperty("Range", "bytes=0-0")
                 setRequestProperty("User-Agent", "PocketPlayer-Updater")
             }
             try {
@@ -285,7 +283,23 @@ internal object AppUpdaterMetadata {
                     return@repeat
                 }
                 require(response in 200..299) { "APK request failed: HTTP $response" }
-                return url
+                val contentLength = connection.getHeaderFieldLong("Content-Length", -1L)
+                require(contentLength < 0L || contentLength == expectedSize) { "APK size is invalid" }
+                FileOutputStream(destination).use { output ->
+                    connection.inputStream.use { input ->
+                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                        var total = 0L
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            total += count
+                            require(total <= expectedSize) { "APK is too large" }
+                            output.write(buffer, 0, count)
+                        }
+                        require(total == expectedSize) { "APK size is invalid" }
+                    }
+                }
+                return
             } finally {
                 connection.disconnect()
             }
@@ -349,11 +363,11 @@ internal object AppUpdaterMetadata {
                         bytes.write(buffer, 0, count)
                     }
                 }
-                return bytes.toString(Charsets.UTF_8.name())
+                        return bytes.toString(Charsets.UTF_8.name())
             } finally {
                 connection.disconnect()
             }
         }
         error("redirect loop")
     }
-}
+}`r`n
