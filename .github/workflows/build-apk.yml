@@ -3,10 +3,15 @@ name: Build debug APK
 on:
   push:
     branches: [main, master]
+    tags: ["v*"]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
+    if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,3 +27,95 @@ jobs:
         with:
           name: pocketplayer-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    env:
+      TAG_NAME: ${{ github.ref_name }}
+      RELEASE_STORE_FILE: ${{ github.workspace }}/release.keystore
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14"
+      - name: Validate tag and release version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$TAG_NAME" =~ ^v(.+)-([0-9]+)$ ]]; then
+            version_name="${BASH_REMATCH[1]}"
+            version_code="${BASH_REMATCH[2]}"
+          else
+            echo "Tag must match v<versionName>-<versionCode>" >&2
+            exit 1
+          fi
+          [[ "$version_name" != *-* && "$version_name" != *[[:space:]]* ]] || { echo "Invalid version name" >&2; exit 1; }
+          git rev-parse "refs/tags/$TAG_NAME" >/dev/null
+          git show-ref --verify --quiet "refs/tags/$TAG_NAME"
+          max_code=0
+          while IFS= read -r tag; do
+            [[ "$tag" == "$TAG_NAME" ]] && continue
+            if [[ "$tag" =~ ^v.+-([0-9]+)$ ]] && ((10#${BASH_REMATCH[1]} > max_code)); then
+              max_code=$((10#${BASH_REMATCH[1]}))
+            fi
+          done < <(git tag --list 'v*')
+          current_tag_code=$((10#$version_code))
+          if (( current_tag_code <= max_code )); then
+            echo "Release version code must increase beyond existing tags" >&2
+            exit 1
+          fi
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            echo "Release already exists" >&2
+            exit 1
+          fi
+          echo "version_name=$version_name" >> "$GITHUB_OUTPUT"
+          echo "version_code=$current_tag_code" >> "$GITHUB_OUTPUT"
+      - name: Decode signing keystore
+        shell: bash
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          trap 'rm -f "$RELEASE_STORE_FILE"' EXIT
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$RELEASE_STORE_FILE"
+          gradle assembleRelease --no-daemon --stacktrace \
+            -PversionCode='${{ steps.version.outputs.version_code }}' \
+            -PversionName='${{ steps.version.outputs.version_name }}' \
+            -PRELEASE_STORE_FILE="$RELEASE_STORE_FILE" \
+            -PRELEASE_STORE_PASSWORD='${{ secrets.RELEASE_STORE_PASSWORD }}' \
+            -PRELEASE_KEY_ALIAS='${{ secrets.RELEASE_KEY_ALIAS }}' \
+            -PRELEASE_KEY_PASSWORD='${{ secrets.RELEASE_KEY_PASSWORD }}'
+      - name: Generate release metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="app/build/outputs/apk/release/app-release.apk"
+          sha256=$(sha256sum "$apk" | cut -d' ' -f1)
+          size=$(stat -c '%s' "$apk")
+          python3 - "$TAG_NAME" '${{ steps.version.outputs.version_code }}' '${{ steps.version.outputs.version_name }}' "$size" "$sha256" > update.json <<'PY'
+          import json, sys
+          tag, version_code, version_name, size, sha256 = sys.argv[1:]
+          print(json.dumps({
+              "versionCode": int(version_code),
+              "versionName": version_name,
+              "apkUrl": f"https://github.com/Mamal845/PocketPlayer/releases/download/{tag}/pocketplayer.apk",
+              "sizeBytes": int(size),
+              "sha256": sha256,
+              "mandatory": False,
+              "changelog": "",
+          }, separators=(",", ":")))
+          PY
+          cp "$apk" pocketplayer.apk
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$TAG_NAME" pocketplayer.apk update.json --title "$TAG_NAME" --generate-notes
