@@ -5,16 +5,24 @@ on:
     branches: [main, master]
     tags: ["v*"]
   workflow_dispatch:
+  workflow_run:
+    workflows: ["Build debug APK"]
+    types: [completed]
 
 permissions:
   contents: write
 
+env:
+  GH_TOKEN: ${{ github.token }}
+
 jobs:
   build:
-    if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/')
+    if: github.event_name != 'workflow_run'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ startsWith(github.ref, 'refs/tags/') && 'main' || github.sha }}
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -23,80 +31,61 @@ jobs:
         with:
           gradle-version: "8.14"
       - run: gradle assembleDebug --no-daemon --stacktrace
-      - uses: actions/upload-artifact@v4
-        with:
-          name: pocketplayer-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
 
-  release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+  publish:
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'v')
     runs-on: ubuntu-latest
     env:
-      TAG_NAME: ${{ github.ref_name }}
+      TAG_NAME: ${{ github.event.workflow_run.head_branch }}
       RELEASE_STORE_FILE: ${{ github.workspace }}/release.keystore
-      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref_name }}
-          fetch-depth: 0
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.14"
-      - name: Validate tag and release version
+          ref: main
+      - name: Validate tag and existing releases
         id: version
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "$TAG_NAME" =~ ^v(.+)-([0-9]+)$ ]]; then
+          if [[ "$TAG_NAME" =~ ^v([A-Za-z0-9][A-Za-z0-9._+]+)-([0-9]+)$ ]]; then
             version_name="${BASH_REMATCH[1]}"
             version_code="${BASH_REMATCH[2]}"
           else
             echo "Tag must match v<versionName>-<versionCode>" >&2
             exit 1
           fi
-          [[ "$version_name" =~ ^[A-Za-z0-9][A-Za-z0-9._+]*$ ]] || { echo "Invalid version name" >&2; exit 1; }
-          git rev-parse "refs/tags/$TAG_NAME" >/dev/null
-          git show-ref --verify --quiet "refs/tags/$TAG_NAME"
           max_code=0
           while IFS= read -r tag; do
             [[ "$tag" == "$TAG_NAME" ]] && continue
-            if [[ "$tag" =~ ^v.+-([0-9]+)$ ]] && ((10#${BASH_REMATCH[1]} > max_code)); then
+            if [[ "$tag" =~ ^v[A-Za-z0-9][A-Za-z0-9._+]+-([0-9]+)$ ]] && ((10#${BASH_REMATCH[1]} > max_code)); then
               max_code=$((10#${BASH_REMATCH[1]}))
             fi
           done < <(git tag --list 'v*')
           current_tag_code=$((10#$version_code))
-          if (( current_tag_code <= max_code )); then
-            echo "Release version code must increase beyond existing tags" >&2
-            exit 1
-          fi
-          release_lookup=$(mktemp)
-          lookup_status=0
-          gh api --include "repos/Mamal845/PocketPlayer/releases/tags/$TAG_NAME" >"$release_lookup" 2>&1 || lookup_status=$?
-          if (( lookup_status == 0 )); then
+          (( current_tag_code > max_code )) || { echo "Release version code must increase" >&2; exit 1; }
+          lookup=$(mktemp)
+          status=0
+          gh api --include "repos/Mamal845/PocketPlayer/releases/tags/$TAG_NAME" >"$lookup" 2>&1 || status=$?
+          if (( status == 0 )); then
+            rm -f "$lookup"
             echo "Release already exists" >&2
-            rm -f "$release_lookup"
             exit 1
-          elif ! grep -qE '^HTTP/[0-9.]+ 404([[:space:]]|$)' "$release_lookup"; then
+          elif ! grep -qE '^HTTP/[0-9.]+ 404([[:space:]]|$)' "$lookup"; then
+            cat "$lookup" >&2
+            rm -f "$lookup"
             echo "Unable to verify whether release exists" >&2
-            cat "$release_lookup" >&2
-            rm -f "$release_lookup"
             exit 1
           fi
-          rm -f "$release_lookup"
+          rm -f "$lookup"
           echo "version_name=$version_name" >> "$GITHUB_OUTPUT"
           echo "version_code=$current_tag_code" >> "$GITHUB_OUTPUT"
-      - name: Decode signing keystore
-        shell: bash
+      - name: Build signed release from trusted main
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        shell: bash
         run: |
           set -euo pipefail
           trap 'rm -f "$RELEASE_STORE_FILE"' EXIT
@@ -108,30 +97,22 @@ jobs:
             -PRELEASE_STORE_PASSWORD="$RELEASE_STORE_PASSWORD" \
             -PRELEASE_KEY_ALIAS="$RELEASE_KEY_ALIAS" \
             -PRELEASE_KEY_PASSWORD="$RELEASE_KEY_PASSWORD"
+          cp app/build/outputs/apk/release/app-release.apk pocketplayer.apk
       - name: Generate release metadata
-        shell: bash
+        env:
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
         run: |
           set -euo pipefail
-          apk="app/build/outputs/apk/release/app-release.apk"
-          sha256=$(sha256sum "$apk" | cut -d' ' -f1)
-          size=$(stat -c '%s' "$apk")
-          python3 - "$TAG_NAME" '${{ steps.version.outputs.version_code }}' '${{ steps.version.outputs.version_name }}' "$size" "$sha256" > update.json <<'PY'
-          import json, sys
-          tag, version_code, version_name, size, sha256 = sys.argv[1:]
-          print(json.dumps({
-              "versionCode": int(version_code),
-              "versionName": version_name,
-              "apkUrl": f"https://github.com/Mamal845/PocketPlayer/releases/download/{tag}/pocketplayer.apk",
-              "sizeBytes": int(size),
-              "sha256": sha256,
-              "mandatory": False,
-              "changelog": "",
-          }, separators=(",", ":")))
+          export APK_SIZE="$(stat -c '%s' pocketplayer.apk)"
+          export APK_SHA256="$(sha256sum pocketplayer.apk | cut -d' ' -f1)"
+          python3 - <<'PY' > update.json
+          import json, os
+          tag = os.environ["TAG_NAME"]
+          print(json.dumps({"versionCode": int(os.environ["VERSION_CODE"]), "versionName": os.environ["VERSION_NAME"], "apkUrl": f"https://github.com/Mamal845/PocketPlayer/releases/download/{tag}/pocketplayer.apk", "sizeBytes": int(os.environ["APK_SIZE"]), "sha256": os.environ["APK_SHA256"], "mandatory": False, "changelog": ""}, separators=(",", ":")))
           PY
-          cp "$apk" pocketplayer.apk
       - name: Create GitHub Release
         run: gh release create "$TAG_NAME" pocketplayer.apk update.json --title "$TAG_NAME" --generate-notes
       - name: Remove temporary keystore
         if: always()
-        shell: bash
         run: rm -f "$RELEASE_STORE_FILE"

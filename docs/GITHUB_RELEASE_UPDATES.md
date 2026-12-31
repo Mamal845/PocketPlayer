@@ -21,4 +21,4 @@ Push a tag whose version code is greater than every existing release tag:
 git tag v1.1-2 && git push origin v1.1-2
 ```
 
-The workflow checks the tag, checks for an existing GitHub Release, builds `assembleRelease`, then uploads `pocketplayer.apk` and `update.json` to the new release. Debug APK builds continue to run on pushes to `main` or `master`.
+The workflow checks the tag, checks for an existing GitHub Release, then runs the signed build from trusted `main` workflow code before uploading `pocketplayer.apk` and `update.json` to the new release. Tag-controlled code never receives signing secrets. Debug APK builds continue to run on pushes to `main` or `master`.
