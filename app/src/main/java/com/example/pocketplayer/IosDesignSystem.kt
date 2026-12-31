@@ -42,6 +42,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import kotlin.jvm.JvmName
 
 // SF Pro is not bundled; system sans preserves the requested iOS-like readability without an unlicensed asset.
 internal val PocketFontFamily: FontFamily = FontFamily.SansSerif
@@ -99,39 +100,40 @@ internal object PocketIcons {
     val equalizer: ImageVector = Icons.Outlined.GraphicEq
     val check: ImageVector = Icons.Outlined.Check
 
-    // Compatibility aliases keep call sites readable while routing every glyph through this iOS-style set.
-    val Album get() = album
-    val ArrowBack get() = back
-    val ChevronRight get() = chevron
-    val Favorite get() = heart
-    val FavoriteBorder get() = heartOutline
-    val MusicNote get() = music
-    val Pause get() = pause
-    val PlayArrow get() = play
-    val PlaylistPlay get() = playlist
-    val Shuffle get() = shuffle
-    val Settings get() = settings
-    val Home get() = home
-    val Search get() = search
-    val LibraryMusic get() = library
-    val QueueMusic get() = queue
-    val Refresh get() = refresh
-    val FolderOpen get() = folder
-    val Add get() = add
-    val DeleteOutline get() = delete
-    val Edit get() = edit
-    val RemoveCircleOutline get() = remove
-    val Close get() = close
-    val MoreVert get() = more
-    val FormatQuote get() = quote
-    val KeyboardArrowDown get() = down
-    val DragHandle get() = drag
-    val FastRewind get() = rewind
-    val FastForward get() = forward
-    val Repeat get() = repeat
-    val RepeatOne get() = repeatOne
-    val SkipNext get() = next
-    val GraphicEq get() = equalizer
-    val Check get() = check
-    val PlaylistAdd get() = Icons.Outlined.PlaylistAdd
+    @get:JvmName("getAlbumAlias") val Album get() = album
+    @get:JvmName("getArrowBackAlias") val ArrowBack get() = back
+    @get:JvmName("getChevronRightAlias") val ChevronRight get() = chevron
+    @get:JvmName("getFavoriteAlias") val Favorite get() = heart
+    @get:JvmName("getFavoriteBorderAlias") val FavoriteBorder get() = heartOutline
+    @get:JvmName("getMusicNoteAlias") val MusicNote get() = music
+    @get:JvmName("getPauseAlias") val Pause get() = pause
+    @get:JvmName("getPlayArrowAlias") val PlayArrow get() = play
+    @get:JvmName("getPlaylistPlayAlias") val PlaylistPlay get() = playlist
+    @get:JvmName("getShuffleAlias") val Shuffle get() = shuffle
+    @get:JvmName("getSettingsAlias") val Settings get() = settings
+    @get:JvmName("getHomeAlias") val Home get() = home
+    @get:JvmName("getSearchAlias") val Search get() = search
+    @get:JvmName("getLibraryMusicAlias") val LibraryMusic get() = library
+    @get:JvmName("getQueueMusicAlias") val QueueMusic get() = queue
+    @get:JvmName("getRefreshAlias") val Refresh get() = refresh
+    @get:JvmName("getFolderOpenAlias") val FolderOpen get() = folder
+    @get:JvmName("getAddAlias") val Add get() = add
+    @get:JvmName("getDeleteOutlineAlias") val DeleteOutline get() = delete
+    @get:JvmName("getEditAlias") val Edit get() = edit
+    @get:JvmName("getRemoveCircleOutlineAlias") val RemoveCircleOutline get() = remove
+    @get:JvmName("getCloseAlias") val Close get() = close
+    @get:JvmName("getMoreVertAlias") val MoreVert get() = more
+    @get:JvmName("getFormatQuoteAlias") val FormatQuote get() = quote
+    @get:JvmName("getKeyboardArrowDownAlias") val KeyboardArrowDown get() = down
+    @get:JvmName("getDragHandleAlias") val DragHandle get() = drag
+    @get:JvmName("getFastRewindAlias") val FastRewind get() = rewind
+    @get:JvmName("getFastForwardAlias") val FastForward get() = forward
+    @get:JvmName("getRepeatAlias") val Repeat get() = repeat
+    @get:JvmName("getRepeatOneAlias") val RepeatOne get() = repeatOne
+    @get:JvmName("getSkipNextAlias") val SkipNext get() = next
+    @get:JvmName("getGraphicEqAlias") val GraphicEq get() = equalizer
+    @get:JvmName("getCheckAlias") val Check get() = check
+    @get:JvmName("getPlaylistAddAlias") val PlaylistAdd get() = playlistAdd
+
+    val playlistAdd: ImageVector = Icons.Outlined.PlaylistAdd
 }
