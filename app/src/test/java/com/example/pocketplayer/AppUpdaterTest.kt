@@ -48,5 +48,6 @@ class AppUpdaterTest {
         assertThrows(IllegalArgumentException::class.java) {
             AppUpdaterMetadata.validateRedirect(URL("https://evil.example/a.apk"))
         }
+        AppUpdaterMetadata.validateRedirect(URL("https://release-assets.githubusercontent.com/a.apk"))
     }
 }

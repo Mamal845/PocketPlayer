@@ -21,7 +21,12 @@ internal object AppUpdaterMetadata {
     private const val latestReleaseUrl = "https://api.github.com/repos/Mamal845/PocketPlayer/releases/latest"
     private const val maxRedirects = 5
     private const val timeoutMs = 10_000
-    private val allowedHosts = setOf("api.github.com", "github.com", "objects.githubusercontent.com")
+    private val allowedHosts = setOf(
+        "api.github.com",
+        "github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com"
+    )
     private var checkedInProcess = false
 
     internal fun resetForTests() {
@@ -69,11 +74,12 @@ internal object AppUpdaterMetadata {
     internal suspend fun fetchLatestUpdate(): Result<UpdateManifest?> = withContext(Dispatchers.IO) {
         runCatching {
             if (checkedInProcess) return@runCatching null
-            checkedInProcess = true
             val release = JSONObject(fetchText(URL(latestReleaseUrl)))
             val assets = release.optJSONArray("assets") ?: return@runCatching null
             val metadataUrl = assets.findAssetUrl("update.json") ?: return@runCatching null
-            parseManifest(fetchText(metadataUrl))
+            val manifest = parseManifest(fetchText(metadataUrl))
+            checkedInProcess = true
+            manifest
         }
     }
 
