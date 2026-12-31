@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -75,13 +76,14 @@ internal class AppUpdateManager(private val context: Context) {
 
     fun enqueue(manifest: UpdateManifest): Long {
         require(manifest.versionCode > 0L && manifest.sizeBytes > 0L && manifest.sha256.matches(Regex("[0-9a-fA-F]{64}")))
+        val downloadUrl = AppUpdaterMetadata.resolveDownloadUrl(manifest.apkUrl)
         val downloadsDir = requireNotNull(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)) { "update storage unavailable" }.canonicalFile
         if (downloadsDir.exists()) require(downloadsDir.isDirectory) { "update storage is not a directory" }
         else require(downloadsDir.mkdirs()) { "cannot create update storage" }
         val destination = File(downloadsDir, "pocketplayer-${manifest.versionCode}.apk").canonicalFile
         require(destination.parentFile == downloadsDir) { "invalid update destination" }
         val id = downloadManager.enqueue(
-            DownloadManager.Request(Uri.parse(manifest.apkUrl.toString()))
+            DownloadManager.Request(Uri.parse(downloadUrl.toString()))
                 .setTitle("PocketPlayer update ${manifest.versionName}")
                 .setDescription("Downloading update")
                 .setMimeType("application/vnd.android.package-archive")
@@ -212,6 +214,7 @@ internal object AppUpdaterMetadata {
     private const val latestReleaseUrl = "https://api.github.com/repos/Mamal845/PocketPlayer/releases/latest"
     private const val maxRedirects = 5
     private const val timeoutMs = 10_000
+    private const val maxMetadataBytes = 64 * 1024
     private val allowedHosts = setOf(
         "api.github.com",
         "github.com",
@@ -262,6 +265,34 @@ internal object AppUpdaterMetadata {
         return url
     }
 
+    internal fun resolveDownloadUrl(initialUrl: URL): URL {
+        var url = validateRedirect(initialUrl)
+        repeat(maxRedirects + 1) { attempt ->
+            val connection = (url.openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = timeoutMs
+                readTimeout = timeoutMs
+                requestMethod = "GET"
+                setRequestProperty("Range", "bytes=0-0")
+                setRequestProperty("User-Agent", "PocketPlayer-Updater")
+            }
+            try {
+                val response = connection.responseCode
+                if (response in 300..399) {
+                    if (attempt == maxRedirects) error("too many redirects")
+                    val location = connection.getHeaderField("Location") ?: error("redirect missing location")
+                    url = validateRedirect(URL(url, location))
+                    return@repeat
+                }
+                require(response in 200..299) { "APK request failed: HTTP $response" }
+                return url
+            } finally {
+                connection.disconnect()
+            }
+        }
+        error("redirect loop")
+    }
+
     internal suspend fun fetchLatestUpdate(): Result<UpdateManifest?> = withContext(Dispatchers.IO) {
         runCatching {
             if (checkedInProcess) return@runCatching null
@@ -304,7 +335,21 @@ internal object AppUpdaterMetadata {
                     return@repeat
                 }
                 require(response in 200..299) { "update request failed: HTTP $response" }
-                return connection.inputStream.bufferedReader().use { it.readText() }
+                val contentLength = connection.getHeaderFieldLong("Content-Length", -1L)
+                require(contentLength < 0L || contentLength <= maxMetadataBytes) { "update metadata is too large" }
+                val bytes = ByteArrayOutputStream(minOf(maxMetadataBytes, contentLength.takeIf { it >= 0L }?.toInt() ?: 8 * 1024))
+                connection.inputStream.use { input ->
+                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    var total = 0
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        require(total <= maxMetadataBytes) { "update metadata is too large" }
+                        bytes.write(buffer, 0, count)
+                    }
+                }
+                return bytes.toString(Charsets.UTF_8.name())
             } finally {
                 connection.disconnect()
             }
