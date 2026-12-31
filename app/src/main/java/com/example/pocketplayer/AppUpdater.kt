@@ -374,4 +374,4 @@ internal object AppUpdaterMetadata {
         }
         error("redirect loop")
     }
-}`r`n
+}
