@@ -4,8 +4,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val releaseVersionCode = providers.gradleProperty("versionCode").map(String::toInt).orElse(1)
-val releaseVersionName = providers.gradleProperty("versionName").orElse("1.0")
+val releaseVersionCode = providers.gradleProperty("versionCode").map(String::toInt).orElse(2)
+val releaseVersionName = providers.gradleProperty("versionName").orElse("1.0.1")
 
 android { namespace = "com.example.pocketplayer"; compileSdk = 35
     defaultConfig { applicationId = "com.example.pocketplayer"; minSdk = 26; targetSdk = 35; versionCode = releaseVersionCode.get(); versionName = releaseVersionName.get() }
