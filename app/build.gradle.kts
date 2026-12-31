@@ -4,9 +4,20 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val releaseVersionCode = providers.gradleProperty("versionCode").map(String::toInt).orElse(1)
+val releaseVersionName = providers.gradleProperty("versionName").orElse("1.0")
+
 android { namespace = "com.example.pocketplayer"; compileSdk = 35
-    defaultConfig { applicationId = "com.example.pocketplayer"; minSdk = 26; targetSdk = 35; versionCode = 1; versionName = "1.0" }
-    buildTypes { release { isMinifyEnabled = false; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro") } }
+    defaultConfig { applicationId = "com.example.pocketplayer"; minSdk = 26; targetSdk = 35; versionCode = releaseVersionCode.get(); versionName = releaseVersionName.get() }
+    signingConfigs {
+        create("release") {
+            providers.gradleProperty("RELEASE_STORE_FILE").orNull?.let { storeFile = file(it) }
+            storePassword = providers.gradleProperty("RELEASE_STORE_PASSWORD").orNull
+            keyAlias = providers.gradleProperty("RELEASE_KEY_ALIAS").orNull
+            keyPassword = providers.gradleProperty("RELEASE_KEY_PASSWORD").orNull
+        }
+    }
+    buildTypes { release { isMinifyEnabled = false; signingConfig = signingConfigs.getByName("release"); proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro") } }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
