@@ -84,32 +84,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.DragHandle
-import androidx.compose.material.icons.rounded.FastForward
-import androidx.compose.material.icons.rounded.FastRewind
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.FormatQuote
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PlaylistAdd
-import androidx.compose.material.icons.rounded.PlaylistPlay
-import androidx.compose.material.icons.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Repeat
-import androidx.compose.material.icons.rounded.RepeatOne
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -225,7 +199,7 @@ private fun streamFormatLabel(track: AudioTrack, stream: ResolvedStream? = track
         mime.contains("mp4") || mime.contains("mp4a") || mime.contains("aac") -> "M4A"
         else -> return "STREAM"
     }
-    return stream.bitrateKbps?.takeIf { it > 0 }?.let { "$base · $it kbps" } ?: base
+    return stream.bitrateKbps?.takeIf { it > 0 }?.let { "$base Â· $it kbps" } ?: base
 }
 
 @Immutable
@@ -1336,7 +1310,7 @@ private fun PocketApp(player: Player?) {
                                     )
                             )
                             Icon(
-                                imageVector = Icons.Rounded.Home,
+                                imageVector = PocketIcons.Home,
                                 contentDescription = "Home",
                                 tint = Color.White.copy(alpha = 0.9f),
                                 modifier = Modifier
@@ -1459,7 +1433,8 @@ private fun PocketApp(player: Player?) {
                         onToggleShuffle = ::toggleShuffle,
                         onToggleRepeat = ::cycleRepeatMode,
                         onToggleLike = { toggleLike(track) },
-                        onAddToPlaylist = { addToPlaylistTrack = track }
+                        onAddToPlaylist = { addToPlaylistTrack = track },
+                        onlineMusicRepository = onlineMusicRepository
                     )
                 }
             }
@@ -1803,7 +1778,7 @@ private fun TopHeader(trackCount: Int) {
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.GraphicEq,
+                    imageVector = PocketIcons.GraphicEq,
                     contentDescription = "PocketPlayer",
                     tint = AccentSky,
                     modifier = Modifier.size(20.dp)
@@ -1958,7 +1933,7 @@ private fun HomeTab(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(text = "🔥", fontSize = 14.sp)
+                            Text(text = "ðŸ”¥", fontSize = 14.sp)
                             Text(
                                 text = "5 day streak",
                                 color = Color.White,
@@ -2003,7 +1978,7 @@ private fun HomeTab(
             }
         }
 
-        // Quick Picks — horizontal scrollable 1:1 cards ala Spotify
+        // Quick Picks â€” horizontal scrollable 1:1 cards ala Spotify
         item(key = "quick_pick_header", contentType = "section_header") {
             Text(
                 text = "Sedang Banyak Didengar di Indonesia",
@@ -2236,7 +2211,7 @@ private fun QuickPickGlassCard(
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                imageVector = if (isPlaying) PocketIcons.pause else PocketIcons.play,
                 contentDescription = if (isPlaying) "Pause" else "Play",
                 tint = Color.White,
                 modifier = Modifier.size(18.dp)
@@ -2295,7 +2270,7 @@ private fun KeepGoingCard(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
+                    imageVector = PocketIcons.play,
                     contentDescription = "Play",
                     tint = Color.White,
                     modifier = Modifier.size(16.dp)
@@ -2361,7 +2336,7 @@ private fun RankedTrackRow(
         }
         IconButton(onClick = onToggleLike) {
             Icon(
-                imageVector = if (track.liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                imageVector = if (track.liked) PocketIcons.Favorite else PocketIcons.FavoriteBorder,
                 contentDescription = "Like",
                 tint = if (track.liked) Color.White else Color.White.copy(alpha = 0.45f),
                 modifier = Modifier.size(18.dp)
@@ -2560,7 +2535,7 @@ private fun SearchTab(
                 Text("Songs, artists, or format", color = Color.White.copy(alpha = 0.42f))
             },
             leadingIcon = {
-                Icon(Icons.Rounded.Search, contentDescription = null, tint = AccentSky)
+                Icon(PocketIcons.Search, contentDescription = null, tint = AccentSky)
             },
             trailingIcon = {
                 if (query.isNotEmpty()) {
@@ -2571,7 +2546,7 @@ private fun SearchTab(
                             .liquidClickable(interactionSource = clearInteraction, shape = CircleShape, type = LiquidType.ICON, onClick = { setQuery("") }),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = Color.White.copy(alpha = 0.65f), modifier = Modifier.size(18.dp))
+                        Icon(PocketIcons.Close, contentDescription = "Clear", tint = Color.White.copy(alpha = 0.65f), modifier = Modifier.size(18.dp))
                     }
                 }
             },
@@ -2718,7 +2693,7 @@ private fun TrackRowCard(
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = "· ${track.artist}",
+                    text = "Â· ${track.artist}",
                     color = Color.White.copy(alpha = 0.54f),
                     style = MaterialTheme.typography.labelMedium,
                     maxLines = 1,
@@ -2737,7 +2712,7 @@ private fun TrackRowCard(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = if (track.liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    imageVector = if (track.liked) PocketIcons.Favorite else PocketIcons.FavoriteBorder,
                     contentDescription = "Like",
                     tint = if (track.liked) Color.White else Color.White.copy(alpha = 0.48f),
                     modifier = Modifier.size(19.dp)
@@ -2753,7 +2728,7 @@ private fun TrackRowCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.MoreVert,
+                        imageVector = PocketIcons.MoreVert,
                         contentDescription = "Queue options",
                         tint = Color.White.copy(alpha = 0.55f),
                         modifier = Modifier.size(19.dp)
@@ -2770,7 +2745,7 @@ private fun TrackRowCard(
                     DropdownMenuItem(
                         text = { Text("Play Next", color = Color.White) },
                         leadingIcon = {
-                            Icon(Icons.Rounded.PlaylistPlay, contentDescription = null, tint = AccentSky)
+                            Icon(PocketIcons.PlaylistPlay, contentDescription = null, tint = AccentSky)
                         },
                         onClick = {
                             menuExpanded = false
@@ -2780,7 +2755,7 @@ private fun TrackRowCard(
                     DropdownMenuItem(
                         text = { Text("Add to Queue", color = Color.White) },
                         leadingIcon = {
-                            Icon(Icons.Rounded.PlaylistAdd, contentDescription = null, tint = AccentSky)
+                            Icon(PocketIcons.PlaylistAdd, contentDescription = null, tint = AccentSky)
                         },
                         onClick = {
                             menuExpanded = false
@@ -2860,7 +2835,7 @@ internal fun TrackArtwork(
             EqualizerBars(isPlaying = isPlaying, color = AccentSky)
         } else {
             Icon(
-                imageVector = Icons.Rounded.MusicNote,
+                imageVector = PocketIcons.MusicNote,
                 contentDescription = null,
                 tint = Color.White.copy(alpha = 0.86f),
                 modifier = Modifier.size((size * 0.46f).coerceAtMost(76.dp))
@@ -2953,7 +2928,7 @@ private fun PlayPauseMorphIcon(
         label = "playPauseMorph"
     ) { playing ->
         Icon(
-            imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+            imageVector = if (playing) PocketIcons.pause else PocketIcons.play,
             contentDescription = if (playing) "Pause" else "Play",
             tint = tint,
             modifier = Modifier.size(size)
@@ -3034,7 +3009,7 @@ private fun MiniPlayerCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${track.artist} · ${remember(track, formatRevision) { streamFormatLabel(track) }}",
+                    text = "${track.artist} Â· ${remember(track, formatRevision) { streamFormatLabel(track) }}",
 
                     color = Color.White.copy(alpha = 0.72f),
                     style = if (clearTextShadow != null) {
@@ -3064,7 +3039,7 @@ private fun MiniPlayerCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.QueueMusic,
+                        imageVector = PocketIcons.QueueMusic,
                         contentDescription = "Queue",
                         tint = Color.White.copy(alpha = 0.92f),
                         modifier = Modifier.size(18.dp)
@@ -3106,7 +3081,7 @@ private fun MiniPlayerCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.SkipNext,
+                        imageVector = PocketIcons.SkipNext,
                         contentDescription = "Next",
                         tint = Color.White,
                         modifier = Modifier.size(20.dp)
@@ -3149,9 +3124,9 @@ private fun LiquidGlassNavBar(
     val clearTextShadow = rememberClearTextShadow(glassStyle)
     val navItems = remember {
         listOf(
-            NavItem(HomeTabId, "Home", Icons.Rounded.Home),
-            NavItem(1, "Search", Icons.Rounded.Search),
-            NavItem(2, "Library", Icons.Rounded.LibraryMusic)
+            NavItem(HomeTabId, "Home", PocketIcons.Home),
+            NavItem(1, "Search", PocketIcons.Search),
+            NavItem(2, "Library", PocketIcons.LibraryMusic)
         )
     }
     val activeSlot = navItems.indexOfFirst { it.tabId == selectedTab }.coerceAtLeast(0)
@@ -3393,7 +3368,8 @@ private fun FullPlayerOverlay(
     onToggleShuffle: () -> Unit,
     onToggleRepeat: () -> Unit,
     onToggleLike: () -> Unit,
-    onAddToPlaylist: () -> Unit
+    onAddToPlaylist: () -> Unit,
+    onlineMusicRepository: OnlineMusicRepository
 ) {
     val context = LocalContext.current
     val safeDuration = durationMs.coerceAtLeast(1L)
@@ -3401,7 +3377,11 @@ private fun FullPlayerOverlay(
     val sliderFraction = draggingFraction ?: (positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
 
     val lyricsData by produceState<LyricsData>(initialValue = LyricsData.None, key1 = track.uri) {
-        value = MetadataLoader.loadLyrics(context, track.uri)
+        value = if (track.source == TrackSource.YOUTUBE) {
+            onlineMusicRepository.loadLyrics(track).getOrElse { LyricsData.None }
+        } else {
+            MetadataLoader.loadLyrics(context, track.uri)
+        }
     }
 
     val artBreathScale by animateFloatAsState(
@@ -3461,7 +3441,7 @@ private fun FullPlayerOverlay(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            imageVector = PocketIcons.KeyboardArrowDown,
                             contentDescription = "Close",
                             tint = Color.White
                         )
@@ -3487,7 +3467,7 @@ private fun FullPlayerOverlay(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.FormatQuote,
+                                imageVector = PocketIcons.FormatQuote,
                                 contentDescription = "Lyrics",
                                 tint = if (showLyrics) AccentSky else Color.White.copy(alpha = 0.90f),
                                 modifier = Modifier.size(19.dp)
@@ -3504,7 +3484,7 @@ private fun FullPlayerOverlay(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.QueueMusic,
+                                imageVector = PocketIcons.QueueMusic,
                                 contentDescription = "Queue",
                                 tint = Color.White.copy(alpha = 0.90f),
                                 modifier = Modifier.size(19.dp)
@@ -3528,7 +3508,7 @@ private fun FullPlayerOverlay(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.MoreVert,
+                                    imageVector = PocketIcons.MoreVert,
                                     contentDescription = "More",
                                     tint = Color.White.copy(alpha = 0.90f),
                                     modifier = Modifier.size(20.dp)
@@ -3546,7 +3526,7 @@ private fun FullPlayerOverlay(
                                     text = { Text("Add to playlist", color = Color.White) },
                                     leadingIcon = {
                                         Icon(
-                                            imageVector = Icons.Rounded.PlaylistAdd,
+                                            imageVector = PocketIcons.PlaylistAdd,
                                             contentDescription = null,
                                             tint = AccentSky
                                         )
@@ -3657,7 +3637,7 @@ private fun FullPlayerOverlay(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = if (track.liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            imageVector = if (track.liked) PocketIcons.Favorite else PocketIcons.FavoriteBorder,
                             contentDescription = "Like",
                             tint = Color.White,
                             modifier = Modifier.size(19.dp)
@@ -3753,7 +3733,7 @@ private fun FullPlayerOverlay(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     ModeToggleButton(
-                        icon = Icons.Rounded.Shuffle,
+                        icon = PocketIcons.Shuffle,
                         contentDescription = "Shuffle",
                         active = shuffleEnabled,
                         onClick = onToggleShuffle
@@ -3769,7 +3749,7 @@ private fun FullPlayerOverlay(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.FastRewind,
+                            imageVector = PocketIcons.FastRewind,
                             contentDescription = "Previous",
                             tint = Color.White,
                             modifier = Modifier.size(28.dp)
@@ -3804,7 +3784,7 @@ private fun FullPlayerOverlay(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.FastForward,
+                            imageVector = PocketIcons.FastForward,
                             contentDescription = "Next",
                             tint = Color.White,
                             modifier = Modifier.size(28.dp)
@@ -3813,9 +3793,9 @@ private fun FullPlayerOverlay(
 
                     val repeatActive = repeatMode != Player.REPEAT_MODE_OFF
                     val repeatIcon = if (repeatMode == Player.REPEAT_MODE_ONE) {
-                        Icons.Rounded.RepeatOne
+                        PocketIcons.RepeatOne
                     } else {
-                        Icons.Rounded.Repeat
+                        PocketIcons.Repeat
                     }
                     ModeToggleButton(
                         icon = repeatIcon,
@@ -3953,7 +3933,7 @@ private fun FullPlayerLyricsView(
                     modifier = Modifier.padding(24.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.FormatQuote,
+                        imageVector = PocketIcons.FormatQuote,
                         contentDescription = null,
                         tint = Color.White.copy(alpha = 0.48f),
                         modifier = Modifier.size(34.dp)
@@ -4262,7 +4242,7 @@ private fun QueueSheetOverlay(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    imageVector = PocketIcons.DeleteOutline,
                                     contentDescription = "Clear Up Next",
                                     tint = Color.White.copy(alpha = 0.85f),
                                     modifier = Modifier.size(14.dp)
@@ -4285,7 +4265,7 @@ private fun QueueSheetOverlay(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Close,
+                                imageVector = PocketIcons.Close,
                                 contentDescription = "Close queue",
                                 tint = Color.White,
                                 modifier = Modifier.size(18.dp)
@@ -4332,7 +4312,7 @@ private fun QueueSheetOverlay(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "${synced.artist} · ${formatDuration(synced.durationMs)}",
+                                text = "${synced.artist} Â· ${formatDuration(synced.durationMs)}",
                                 color = Color.White.copy(alpha = 0.62f),
                                 style = MaterialTheme.typography.labelSmall,
                                 maxLines = 1,
@@ -4345,7 +4325,7 @@ private fun QueueSheetOverlay(
                 }
 
                 Text(
-                    text = if (shuffleEnabled) "Up Next (${upNextIndexed.size}) · Matikan shuffle untuk atur urutan" else "Up Next (${upNextIndexed.size})",
+                    text = if (shuffleEnabled) "Up Next (${upNextIndexed.size}) Â· Matikan shuffle untuk atur urutan" else "Up Next (${upNextIndexed.size})",
                     color = Color.White.copy(alpha = 0.85f),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold
@@ -4361,7 +4341,7 @@ private fun QueueSheetOverlay(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "No upcoming tracks. Use ⋮ on any track to Play Next or Add to Queue.",
+                            text = "No upcoming tracks. Use â‹® on any track to Play Next or Add to Queue.",
                             color = Color.White.copy(alpha = 0.56f),
                             style = MaterialTheme.typography.bodySmall
                         )
@@ -4587,7 +4567,7 @@ private fun QueueSheetOverlay(
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.DeleteOutline,
+                                                    imageVector = PocketIcons.DeleteOutline,
                                                     contentDescription = "Remove",
                                                     tint = Color.White,
                                                     modifier = Modifier.size(18.dp)
@@ -4750,7 +4730,7 @@ private fun QueueSheetOverlay(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
-                                                text = "${synced.artist} · ${formatDuration(synced.durationMs)}",
+                                                text = "${synced.artist} Â· ${formatDuration(synced.durationMs)}",
                                                 color = Color.White.copy(alpha = 0.54f),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 maxLines = 1,
@@ -4767,7 +4747,7 @@ private fun QueueSheetOverlay(
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Rounded.DragHandle,
+                                                imageVector = PocketIcons.DragHandle,
                                                 contentDescription = "Reorder",
                                                 tint = Color.White.copy(alpha = if (shuffleEnabled) 0.22f else 0.65f),
                                                 modifier = Modifier.size(22.dp)
@@ -4802,7 +4782,7 @@ private fun EmptyStateCard(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Icon(
-            imageVector = Icons.Rounded.MusicNote,
+            imageVector = PocketIcons.MusicNote,
             contentDescription = null,
             tint = AccentSky,
             modifier = Modifier.size(34.dp)
@@ -4824,14 +4804,14 @@ private fun EmptyStateCard(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 GlassPillButton(
                     label = actionLabel,
-                    icon = Icons.Rounded.Refresh,
+                    icon = PocketIcons.Refresh,
                     accent = false,
                     onClick = onAction
                 )
                 if (secondaryLabel != null && onSecondary != null) {
                     GlassPillButton(
                         label = secondaryLabel,
-                        icon = Icons.Rounded.FolderOpen,
+                        icon = PocketIcons.FolderOpen,
                         accent = false,
                         onClick = onSecondary
                     )

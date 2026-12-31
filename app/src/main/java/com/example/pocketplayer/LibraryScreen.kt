@@ -29,14 +29,6 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.PlaylistPlay
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -304,7 +296,7 @@ private fun LibraryRoot(
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = onOpenSettings) {
                     Icon(
-                        imageVector = Icons.Rounded.Settings,
+                        imageVector = PocketIcons.Settings,
                         contentDescription = "Settings",
                         tint = Color.White,
                         modifier = Modifier.size(22.dp)
@@ -315,11 +307,11 @@ private fun LibraryRoot(
         item(key = "library_groups", contentType = "library_groups") {
             Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
                 Spacer(Modifier.height(6.dp))
-                LibraryGroupRow(icon = Icons.Rounded.PlaylistPlay, label = "Playlists", count = playlists.size, onClick = onPlaylists)
+                LibraryGroupRow(icon = PocketIcons.PlaylistPlay, label = "Playlists", count = playlists.size, onClick = onPlaylists)
                 LibraryGroupRow(icon = PocketIcons.music, label = "Artists", count = tracks.map { it.artist }.distinct().size, onClick = onArtists)
                 LibraryGroupRow(icon = PocketIcons.album, label = "Albums", count = tracks.map { it.album }.filter { it.isNotBlank() }.distinct().size, onClick = onAlbums)
-                LibraryGroupRow(icon = Icons.Rounded.MusicNote, label = "Songs", count = tracks.size, onClick = onSongs)
-                LibraryGroupRow(icon = Icons.Rounded.Favorite, label = "Liked", count = tracks.count { it.liked }, onClick = onLiked)
+                LibraryGroupRow(icon = PocketIcons.MusicNote, label = "Songs", count = tracks.size, onClick = onSongs)
+                LibraryGroupRow(icon = PocketIcons.Favorite, label = "Liked", count = tracks.count { it.liked }, onClick = onLiked)
             }
         }
         item(key = "recent_header", contentType = "recent_header") {
@@ -373,7 +365,7 @@ private fun LibraryGroupRow(
         Text(text = label, color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.weight(1f))
         Text(text = "$count", color = Color.White.copy(alpha = 0.5f), style = MaterialTheme.typography.labelMedium)
-        Icon(imageVector = Icons.Rounded.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.45f), modifier = Modifier.size(18.dp))
+        Icon(imageVector = PocketIcons.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.45f), modifier = Modifier.size(18.dp))
     }
 }
 
@@ -457,7 +449,7 @@ private fun LibraryPlaylists(
                 modifier = Modifier.size(44.dp).clickable(onClick = onBack).background(Color.White.copy(alpha = 0.08f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(imageVector = Icons.Rounded.ArrowBack, contentDescription = "Kembali", tint = Color.White, modifier = Modifier.size(20.dp))
+                Icon(imageVector = PocketIcons.ArrowBack, contentDescription = "Kembali", tint = Color.White, modifier = Modifier.size(20.dp))
             }
             Spacer(Modifier.width(12.dp))
             Text(text = "Playlists", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
@@ -466,7 +458,7 @@ private fun LibraryPlaylists(
                 modifier = Modifier.size(36.dp).clickable(onClick = onCreate).background(Color.White.copy(alpha = 0.08f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(imageVector = Icons.Rounded.Add, contentDescription = "Buat playlist", tint = Color.White, modifier = Modifier.size(20.dp))
+                Icon(imageVector = PocketIcons.Add, contentDescription = "Buat playlist", tint = Color.White, modifier = Modifier.size(20.dp))
             }
         }
         Spacer(Modifier.height(20.dp))
@@ -526,7 +518,7 @@ private fun LibraryPlaylistRow(
             modifier = Modifier.size(52.dp).background(Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp)),
             contentAlignment = Alignment.Center
         ) {
-            Icon(imageVector = Icons.Rounded.PlaylistPlay, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
+            Icon(imageVector = PocketIcons.PlaylistPlay, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
         }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -545,7 +537,7 @@ private fun LibraryPlaylistRow(
             )
         }
         Spacer(Modifier.weight(1f))
-        Icon(imageVector = Icons.Rounded.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.45f), modifier = Modifier.size(18.dp))
+        Icon(imageVector = PocketIcons.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.45f), modifier = Modifier.size(18.dp))
     }
 }
 
@@ -574,7 +566,7 @@ private fun LibrarySongs(
                 modifier = Modifier.size(36.dp).clickable(onClick = onBack).background(Color.White.copy(alpha = 0.08f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(imageVector = Icons.Rounded.ArrowBack, contentDescription = "Kembali", tint = Color.White, modifier = Modifier.size(20.dp))
+                Icon(imageVector = PocketIcons.ArrowBack, contentDescription = "Kembali", tint = Color.White, modifier = Modifier.size(20.dp))
             }
             Spacer(Modifier.width(12.dp))
             Text(text = title, color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
@@ -646,7 +638,7 @@ private fun LibrarySongRow(
         }
         Spacer(Modifier.weight(1f))
         Icon(
-            imageVector = if (track.liked) Icons.Rounded.Favorite else PocketIcons.heartOutline,
+            imageVector = if (track.liked) PocketIcons.Favorite else PocketIcons.heartOutline,
             contentDescription = "Like",
             tint = Color.White,
             modifier = Modifier.size(22.dp).clickable(onClick = { onToggleLike() })
@@ -680,7 +672,7 @@ private fun LibraryArtists(
                 modifier = Modifier.size(36.dp).clickable(onClick = onBack).background(Color.White.copy(alpha = 0.08f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(imageVector = Icons.Rounded.ArrowBack, contentDescription = "Kembali", tint = Color.White, modifier = Modifier.size(20.dp))
+                Icon(imageVector = PocketIcons.ArrowBack, contentDescription = "Kembali", tint = Color.White, modifier = Modifier.size(20.dp))
             }
             Spacer(Modifier.width(12.dp))
             Text(text = "Artists", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
@@ -729,7 +721,7 @@ private fun LibraryArtists(
                             )
                         }
                         Spacer(Modifier.weight(1f))
-                        Icon(imageVector = Icons.Rounded.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.45f), modifier = Modifier.size(18.dp))
+                        Icon(imageVector = PocketIcons.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.45f), modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -766,7 +758,7 @@ private fun LibraryAlbums(
                 modifier = Modifier.size(36.dp).clickable(onClick = onBack).background(Color.White.copy(alpha = 0.08f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(imageVector = Icons.Rounded.ArrowBack, contentDescription = "Kembali", tint = Color.White, modifier = Modifier.size(20.dp))
+                Icon(imageVector = PocketIcons.ArrowBack, contentDescription = "Kembali", tint = Color.White, modifier = Modifier.size(20.dp))
             }
             Spacer(Modifier.width(12.dp))
             Text(text = "Albums", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
@@ -850,7 +842,7 @@ private fun LibraryPlaceholder(
                 modifier = Modifier.size(36.dp).clickable(onClick = onBack).background(Color.White.copy(alpha = 0.08f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(imageVector = Icons.Rounded.ArrowBack, contentDescription = "Kembali", tint = Color.White, modifier = Modifier.size(20.dp))
+                Icon(imageVector = PocketIcons.ArrowBack, contentDescription = "Kembali", tint = Color.White, modifier = Modifier.size(20.dp))
             }
             Spacer(Modifier.width(12.dp))
             Text(text = title, color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)

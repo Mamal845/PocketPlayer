@@ -1,16 +1,40 @@
 package com.example.pocketplayer
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.ArrowBackIosNew
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PlaylistPlay
-import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.outlined.Album
+import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.PlaylistPlay
+import androidx.compose.material.icons.outlined.PlaylistAdd
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.QueueMusic
+import androidx.compose.material.icons.outlined.Shuffle
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.RemoveCircleOutline
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.FormatQuote
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.DragHandle
+import androidx.compose.material.icons.outlined.FastRewind
+import androidx.compose.material.icons.outlined.FastForward
+import androidx.compose.material.icons.outlined.Repeat
+import androidx.compose.material.icons.outlined.RepeatOne
+import androidx.compose.material.icons.outlined.SkipNext
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -19,7 +43,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-internal val PocketFontFamily: FontFamily = FontFamily.SansSerif
+// Uses SF Pro when the platform provides it; Android falls back to its system sans safely.
+internal val PocketFontFamily: FontFamily = FontFamily("SF Pro")
 
 internal val PocketTypography = Typography(
     displayLarge = TextStyle(fontFamily = PocketFontFamily, fontWeight = FontWeight.Bold, fontSize = 34.sp, lineHeight = 40.sp, letterSpacing = (-0.8).sp),
@@ -40,14 +65,73 @@ internal val PocketTypography = Typography(
 )
 
 internal object PocketIcons {
-    val album: ImageVector = Icons.Rounded.Album
-    val back: ImageVector = Icons.Rounded.ArrowBackIosNew
-    val chevron: ImageVector = Icons.Rounded.ChevronRight
-    val heart: ImageVector = Icons.Rounded.Favorite
-    val heartOutline: ImageVector = Icons.Rounded.FavoriteBorder
-    val music: ImageVector = Icons.Rounded.MusicNote
-    val pause: ImageVector = Icons.Rounded.Pause
-    val play: ImageVector = Icons.Rounded.PlayArrow
-    val playlist: ImageVector = Icons.Rounded.PlaylistPlay
-    val shuffle: ImageVector = Icons.Rounded.Shuffle
+    val album: ImageVector = Icons.Outlined.Album
+    val back: ImageVector = Icons.Outlined.ArrowBack
+    val chevron: ImageVector = Icons.Outlined.ChevronRight
+    val heart: ImageVector = Icons.Filled.Favorite
+    val heartOutline: ImageVector = Icons.Outlined.FavoriteBorder
+    val music: ImageVector = Icons.Outlined.MusicNote
+    val pause: ImageVector = Icons.Filled.Pause
+    val play: ImageVector = Icons.Filled.PlayArrow
+    val playlist: ImageVector = Icons.Outlined.PlaylistPlay
+    val shuffle: ImageVector = Icons.Outlined.Shuffle
+    val settings: ImageVector = Icons.Outlined.Settings
+    val home: ImageVector = Icons.Outlined.Home
+    val search: ImageVector = Icons.Outlined.Search
+    val library: ImageVector = Icons.Outlined.LibraryMusic
+    val queue: ImageVector = Icons.Outlined.QueueMusic
+    val refresh: ImageVector = Icons.Outlined.Refresh
+    val folder: ImageVector = Icons.Outlined.FolderOpen
+    val add: ImageVector = Icons.Outlined.Add
+    val delete: ImageVector = Icons.Outlined.DeleteOutline
+    val edit: ImageVector = Icons.Outlined.Edit
+    val remove: ImageVector = Icons.Outlined.RemoveCircleOutline
+    val close: ImageVector = Icons.Outlined.Close
+    val more: ImageVector = Icons.Outlined.MoreVert
+    val quote: ImageVector = Icons.Outlined.FormatQuote
+    val down: ImageVector = Icons.Outlined.KeyboardArrowDown
+    val drag: ImageVector = Icons.Outlined.DragHandle
+    val rewind: ImageVector = Icons.Outlined.FastRewind
+    val forward: ImageVector = Icons.Outlined.FastForward
+    val repeat: ImageVector = Icons.Outlined.Repeat
+    val repeatOne: ImageVector = Icons.Outlined.RepeatOne
+    val next: ImageVector = Icons.Outlined.SkipNext
+    val equalizer: ImageVector = Icons.Outlined.GraphicEq
+    val check: ImageVector = Icons.Outlined.Check
+
+    // Compatibility aliases keep call sites readable while routing every glyph through this iOS-style set.
+    val Album get() = album
+    val ArrowBack get() = back
+    val ChevronRight get() = chevron
+    val Favorite get() = heart
+    val FavoriteBorder get() = heartOutline
+    val MusicNote get() = music
+    val Pause get() = pause
+    val PlayArrow get() = play
+    val PlaylistPlay get() = playlist
+    val Shuffle get() = shuffle
+    val Settings get() = settings
+    val Home get() = home
+    val Search get() = search
+    val LibraryMusic get() = library
+    val QueueMusic get() = queue
+    val Refresh get() = refresh
+    val FolderOpen get() = folder
+    val Add get() = add
+    val DeleteOutline get() = delete
+    val Edit get() = edit
+    val RemoveCircleOutline get() = remove
+    val Close get() = close
+    val MoreVert get() = more
+    val FormatQuote get() = quote
+    val KeyboardArrowDown get() = down
+    val DragHandle get() = drag
+    val FastRewind get() = rewind
+    val FastForward get() = forward
+    val Repeat get() = repeat
+    val RepeatOne get() = repeatOne
+    val SkipNext get() = next
+    val GraphicEq get() = equalizer
+    val Check get() = check
+    val PlaylistAdd get() = Icons.Outlined.PlaylistAdd
 }

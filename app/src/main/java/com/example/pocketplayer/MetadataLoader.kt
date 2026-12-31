@@ -245,6 +245,8 @@ object MetadataLoader {
         }
     }
 
+    internal fun parseLyricsPayload(raw: String?): LyricsData = parseLyricsText(raw)
+
     suspend fun loadLyrics(context: Context, uri: Uri): LyricsData = withContext(Dispatchers.IO) {
         val key = uri.toString()
         lyricsCache.get(key)?.let { return@withContext it }

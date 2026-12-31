@@ -21,15 +21,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PlaylistPlay
-import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -340,7 +331,7 @@ internal fun AddToPlaylistDialog(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "${track.title} · ${track.artist}",
+                    text = "${track.title} Â· ${track.artist}",
                     color = Color.White.copy(alpha = 0.58f),
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
@@ -362,7 +353,7 @@ internal fun AddToPlaylistDialog(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Add,
+                    imageVector = PocketIcons.Add,
                     contentDescription = null,
                     tint = PlaylistAccent,
                     modifier = Modifier.size(20.dp)
@@ -412,7 +403,7 @@ internal fun AddToPlaylistDialog(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.PlaylistPlay,
+                                    imageVector = PocketIcons.PlaylistPlay,
                                     contentDescription = null,
                                     tint = if (alreadyAdded) PlaylistAccent else Color.White.copy(alpha = 0.85f),
                                     modifier = Modifier.size(20.dp)
@@ -436,7 +427,7 @@ internal fun AddToPlaylistDialog(
                             }
                             if (alreadyAdded) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Check,
+                                    imageVector = PocketIcons.Check,
                                     contentDescription = "Already added",
                                     tint = PlaylistAccent,
                                     modifier = Modifier.size(18.dp)
@@ -483,7 +474,7 @@ internal fun PlaylistsSectionContent(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Icon(
-                imageVector = Icons.Rounded.Add,
+                imageVector = PocketIcons.Add,
                 contentDescription = null,
                 tint = PlaylistAccent,
                 modifier = Modifier.size(20.dp)
@@ -549,7 +540,7 @@ internal fun PlaylistsSectionContent(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.PlaylistPlay,
+                                imageVector = PocketIcons.PlaylistPlay,
                                 contentDescription = null,
                                 tint = PlaylistAccent,
                                 modifier = Modifier.size(24.dp)
@@ -576,7 +567,7 @@ internal fun PlaylistsSectionContent(
                             modifier = Modifier.size(34.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Edit,
+                                imageVector = PocketIcons.Edit,
                                 contentDescription = "Rename playlist",
                                 tint = Color.White.copy(alpha = 0.65f),
                                 modifier = Modifier.size(18.dp)
@@ -587,14 +578,14 @@ internal fun PlaylistsSectionContent(
                             modifier = Modifier.size(34.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.DeleteOutline,
+                                imageVector = PocketIcons.DeleteOutline,
                                 contentDescription = "Delete playlist",
                                 tint = PlaylistDanger.copy(alpha = 0.82f),
                                 modifier = Modifier.size(18.dp)
                             )
                         }
                         Icon(
-                            imageVector = Icons.Rounded.ChevronRight,
+                            imageVector = PocketIcons.ChevronRight,
                             contentDescription = null,
                             tint = Color.White.copy(alpha = 0.45f),
                             modifier = Modifier.size(20.dp)
@@ -673,7 +664,7 @@ internal fun PlaylistDetailView(
             }
             IconButton(onClick = onRename) {
                 Icon(
-                    imageVector = Icons.Rounded.Edit,
+                    imageVector = PocketIcons.Edit,
                     contentDescription = "Rename playlist",
                     tint = Color.White.copy(alpha = 0.80f),
                     modifier = Modifier.size(20.dp)
@@ -681,7 +672,7 @@ internal fun PlaylistDetailView(
             }
             IconButton(onClick = onDelete) {
                 Icon(
-                    imageVector = Icons.Rounded.DeleteOutline,
+                    imageVector = PocketIcons.DeleteOutline,
                     contentDescription = "Delete playlist",
                     tint = PlaylistDanger.copy(alpha = 0.90f),
                     modifier = Modifier.size(20.dp)
@@ -704,7 +695,7 @@ internal fun PlaylistDetailView(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
+                    imageVector = PocketIcons.PlayArrow,
                     contentDescription = null,
                     tint = Color.White,
                     modifier = Modifier.size(20.dp)
@@ -735,7 +726,7 @@ internal fun PlaylistDetailView(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "Open Now Playing and tap ⋮ → Add to playlist to save songs here.",
+                        text = "Open Now Playing and tap â‹® â†’ Add to playlist to save songs here.",
                         color = Color.White.copy(alpha = 0.60f),
                         style = MaterialTheme.typography.bodyMedium
                     )
@@ -771,7 +762,7 @@ internal fun PlaylistDetailView(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = if (isActive && isPlaying) Icons.Rounded.PlayArrow else Icons.Rounded.MusicNote,
+                                imageVector = if (isActive && isPlaying) PocketIcons.PlayArrow else PocketIcons.MusicNote,
                                 contentDescription = null,
                                 tint = if (isActive) PlaylistAccent else Color.White.copy(alpha = 0.78f),
                                 modifier = Modifier.size(20.dp)
@@ -788,7 +779,7 @@ internal fun PlaylistDetailView(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "${track.artist} · ${track.format}",
+                                text = "${track.artist} Â· ${track.format}",
                                 color = Color.White.copy(alpha = 0.56f),
                                 style = MaterialTheme.typography.labelSmall,
                                 maxLines = 1,
@@ -800,7 +791,7 @@ internal fun PlaylistDetailView(
                             modifier = Modifier.size(36.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.RemoveCircleOutline,
+                                imageVector = PocketIcons.RemoveCircleOutline,
                                 contentDescription = "Remove from playlist",
                                 tint = Color.White.copy(alpha = 0.55f),
                                 modifier = Modifier.size(19.dp)

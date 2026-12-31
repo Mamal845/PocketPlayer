@@ -27,10 +27,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -897,7 +893,7 @@ internal fun GlassStyleSettingsButton(
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = Icons.Rounded.Settings,
+                imageVector = PocketIcons.Settings,
                 contentDescription = "Glass style settings",
                 tint = Color.White.copy(alpha = 0.86f),
                 modifier = Modifier.size(18.dp)
@@ -991,7 +987,7 @@ internal fun GlassStylePickerOverlay(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Close,
+                            imageVector = PocketIcons.Close,
                             contentDescription = "Close",
                             tint = Color.White.copy(alpha = 0.85f),
                             modifier = Modifier.size(16.dp)
@@ -1008,7 +1004,7 @@ internal fun GlassStylePickerOverlay(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Scan", tint = Color.White, modifier = Modifier.size(15.dp))
+                        Icon(PocketIcons.Refresh, contentDescription = "Scan", tint = Color.White, modifier = Modifier.size(15.dp))
                         Text("Scan", color = Color.White, style = MaterialTheme.typography.labelLarge)
                     }
                     Row(
@@ -1019,7 +1015,7 @@ internal fun GlassStylePickerOverlay(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Icon(Icons.Rounded.FolderOpen, contentDescription = "Pick", tint = Color.White, modifier = Modifier.size(15.dp))
+                        Icon(PocketIcons.FolderOpen, contentDescription = "Pick", tint = Color.White, modifier = Modifier.size(15.dp))
                         Text("Pick", color = Color.White, style = MaterialTheme.typography.labelLarge)
                     }
                 }

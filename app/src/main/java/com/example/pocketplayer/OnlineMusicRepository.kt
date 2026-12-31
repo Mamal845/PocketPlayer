@@ -4,6 +4,7 @@ import android.net.Uri
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
@@ -101,6 +102,32 @@ internal class OnlineMusicRepository {
             expiresAtMs = expiresAtMs
         ).also { streamCache[videoId] = it }
     }
+
+    suspend fun loadLyrics(track: AudioTrack): Result<LyricsData> = safeIoCall {
+        val query = "https://lrclib.net/api/get?track_name=${encode(track.title)}&artist_name=${encode(track.artist)}"
+        val connection = (URL(query).openConnection() as HttpURLConnection).apply {
+            connectTimeout = TIMEOUT_MS
+            readTimeout = TIMEOUT_MS
+            requestMethod = "GET"
+            setRequestProperty("User-Agent", USER_AGENT)
+            setRequestProperty("Accept", "application/json")
+        }
+        try {
+            if (connection.responseCode !in 200..299) return@safeIoCall LyricsData.None
+            val body = connection.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+            val synced = Regex("\\\"syncedLyrics\\\"\\s*:\\s*\\\"((?:\\\\.|[^\\\"])*)\\\"").find(body)?.groupValues?.get(1)
+                ?.replace("\\\\n", "\\n")
+                ?.replace("\\\\\\\"", "\\\"")
+            val plain = Regex("\\\"plainLyrics\\\"\\s*:\\s*\\\"((?:\\\\.|[^\\\"])*)\\\"").find(body)?.groupValues?.get(1)
+                ?.replace("\\\\n", "\\n")
+                ?.replace("\\\\\\\"", "\\\"")
+            MetadataLoader.parseLyricsPayload(synced ?: plain)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun encode(value: String): String = URLEncoder.encode(value.trim(), StandardCharsets.UTF_8.name())
 
     fun getCachedStream(videoId: String): ResolvedStream? = streamCache[videoId]
 
