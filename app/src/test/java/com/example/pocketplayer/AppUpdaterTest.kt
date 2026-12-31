@@ -27,6 +27,9 @@ class AppUpdaterTest {
         assertThrows(IllegalArgumentException::class.java) {
             AppUpdaterMetadata.validateManifest(2, "1.1", URL("https://github.com/a.apk"), 0, "a".repeat(64), "")
         }
+        assertThrows(IllegalArgumentException::class.java) {
+            AppUpdaterMetadata.validateManifest(2, "1.1", URL("https://github.com/a.apk"), AppUpdaterMetadata.MAX_APK_SIZE_BYTES + 1, "a".repeat(64), "")
+        }
     }
 
     @Test fun rejectsOversizedStringsAndChecksum() {

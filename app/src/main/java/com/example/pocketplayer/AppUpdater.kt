@@ -214,6 +214,7 @@ internal object AppUpdaterMetadata {
     private const val maxRedirects = 5
     private const val timeoutMs = 10_000
     private const val maxMetadataBytes = 64 * 1024
+    internal const val MAX_APK_SIZE_BYTES = 200L * 1024 * 1024
     private val allowedHosts = setOf(
         "api.github.com",
         "github.com",
@@ -249,7 +250,7 @@ internal object AppUpdaterMetadata {
     ) {
         require(versionCode > 0) { "versionCode must be positive" }
         require(versionName.isNotBlank() && versionName.length <= 64) { "versionName is invalid" }
-        require(sizeBytes > 0) { "sizeBytes must be positive" }
+        require(sizeBytes in 1..MAX_APK_SIZE_BYTES) { "sizeBytes is invalid" }
         require(changelog.length <= 4_000) { "changelog is too long" }
         require(sha256.matches(Regex("[0-9a-fA-F]{64}"))) { "sha256 is invalid" }
         require(isAllowedUrl(apkUrl)) { "apkUrl host is not allowed" }
