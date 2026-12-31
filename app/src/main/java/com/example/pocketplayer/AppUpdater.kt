@@ -76,6 +76,7 @@ internal class AppUpdateManager(private val context: Context) {
 
     fun enqueue(manifest: UpdateManifest): Long {
         require(manifest.versionCode > 0L && manifest.sizeBytes > 0L && manifest.sha256.matches(Regex("[0-9a-fA-F]{64}")))
+        val downloadUrl = AppUpdaterMetadata.resolveDownloadUrl(manifest.apkUrl)
         val downloadsDir = requireNotNull(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)) { "update storage unavailable" }.canonicalFile
         if (downloadsDir.exists()) require(downloadsDir.isDirectory) { "update storage is not a directory" }
         else require(downloadsDir.mkdirs()) { "cannot create update storage" }
@@ -363,7 +364,7 @@ internal object AppUpdaterMetadata {
                         bytes.write(buffer, 0, count)
                     }
                 }
-                        return bytes.toString(Charsets.UTF_8.name())
+                return bytes.toString(Charsets.UTF_8.name())
             } finally {
                 connection.disconnect()
             }
