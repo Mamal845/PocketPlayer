@@ -593,6 +593,15 @@ private fun PocketApp(player: Player?) {
         )
     }
 
+    LaunchedEffect(trendingTracks) {
+        trendingTracks.take(12).forEach { track ->
+            val videoId = track.remoteVideoId ?: return@forEach
+            if (OnlineMusicRepository.getCachedStreamShared(videoId) == null) {
+                onlineMusicRepository.resolveStream(videoId)
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
@@ -617,6 +626,7 @@ private fun PocketApp(player: Player?) {
         val metadataBuilder = MediaMetadata.Builder()
             .setTitle(track.title)
             .setArtist(track.artist)
+            .setAlbumTitle(track.album.ifBlank { if (track.source == TrackSource.YOUTUBE) "YouTube Music" else "" })
             .setExtras(extras)
         val remoteArtUri = track.artworkUrl?.trim()?.takeIf { it.startsWith("http://") || it.startsWith("https://") }?.let(Uri::parse)
         if (remoteArtUri != null) metadataBuilder.setArtworkUri(remoteArtUri)
@@ -657,7 +667,21 @@ private fun PocketApp(player: Player?) {
             val matched = tracks.firstOrNull {
                 (parsedTrackId != null && it.id == parsedTrackId) || (uri != null && it.uri == uri)
             }
-            val resolvedTrack = matched ?: uri?.let { validUri ->
+            val metadataTrack = uri?.let { validUri ->
+                AudioTrack(
+                    id = parsedTrackId ?: validUri.toString(),
+                    title = item.mediaMetadata.title?.toString()?.takeIf { it.isNotBlank() } ?: "Unknown Title",
+                    artist = item.mediaMetadata.artist?.toString()?.takeIf { it.isNotBlank() } ?: "Unknown Artist",
+                    album = item.mediaMetadata.albumTitle?.toString().orEmpty(),
+                    uri = validUri,
+                    format = extras?.getString("track_format") ?: "AUDIO",
+                    durationMs = extras?.getLong("track_duration_ms", 0L) ?: 0L,
+                    source = extras?.getString("track_source")?.let { runCatching { TrackSource.valueOf(it) }.getOrNull() } ?: TrackSource.LOCAL,
+                    remoteVideoId = extras?.getString("remote_video_id"),
+                    artworkUrl = extras?.getString("artwork_url")
+                )
+            }
+            val resolvedTrack = matched ?: metadataTrack ?: uri?.let { validUri ->
                 AudioTrack(
                     id = parsedTrackId ?: validUri.toString(),
                     title = item.mediaMetadata.title?.toString()?.takeIf { it.isNotBlank() } ?: "Unknown Title",

@@ -63,6 +63,7 @@ internal class OnlineMusicRepository {
                 durationMs = item.duration.coerceAtLeast(0L) * 1_000L,
                 uri = buildYouTubeUri(videoId),
                 format = "STREAM",
+                album = "YouTube Music",
                 source = TrackSource.YOUTUBE,
                 remoteVideoId = videoId,
                 artworkUrl = item.thumbnails.lastOrNull()?.url
