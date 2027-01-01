@@ -1995,14 +1995,16 @@ private fun HomeTab(
     }
 
     val homeTracks = remember(tracks) {
-        tracks.filter { track ->
+        val filtered = tracks.filter { track ->
             track.source == TrackSource.YOUTUBE && !track.artworkUrl.isNullOrBlank()
         }
+        if (filtered.isNotEmpty()) filtered else tracks
     }
     val homeTrendingTracks = remember(trendingTracks) {
-        trendingTracks.filter { track ->
+        val filtered = trendingTracks.filter { track ->
             track.source == TrackSource.YOUTUBE && !track.artworkUrl.isNullOrBlank()
         }
+        if (filtered.isNotEmpty()) filtered else trendingTracks
     }
     val quickPicks = remember(homeTracks, homeTrendingTracks) {
         if (homeTrendingTracks.isNotEmpty()) homeTrendingTracks else homeTracks.take(12)
@@ -2904,7 +2906,7 @@ internal fun TrackArtwork(
     artworkUrl: String? = null
 ) {
     val context = LocalContext.current
-    val targetMaxDimPx = 1536
+    val targetMaxDimPx = if (size <= 140.dp) 256 else 1536
     val includePalette = false
     val remoteArtworkUrl = artworkUrl?.trim()?.takeIf { it.isNotEmpty() }
     val cachedArtwork = remember(uri, remoteArtworkUrl, targetMaxDimPx, includePalette) {
