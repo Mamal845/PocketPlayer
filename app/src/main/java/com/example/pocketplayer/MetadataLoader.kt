@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.util.Log
 import android.util.LruCache
 import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.Dispatchers
@@ -19,6 +20,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.Charset
 import java.util.Collections
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.max
 import kotlin.math.min
 
@@ -46,8 +48,20 @@ data class ArtworkData(
     val palette: List<Color> = emptyList()
 )
 
+internal fun InputStream.readArtworkBytesUpTo(limit: Int): ByteArray? {
+    val output = ByteArrayOutputStream()
+    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+    while (true) {
+        val count = read(buffer, 0, minOf(buffer.size, limit - output.size() + 1))
+        if (count < 0) return output.toByteArray()
+        if (count > limit - output.size()) return null
+        output.write(buffer, 0, count)
+    }
+}
+
 object MetadataLoader {
     private val DefaultAmbient = Color(0xFF38BDF8)
+    private const val TAG = "MetadataLoader"
 
     private val maxKb = (Runtime.getRuntime().maxMemory() / 1024L / 8L)
         .toInt()
@@ -69,6 +83,7 @@ object MetadataLoader {
     private val lyricsCache = LruCache<String, LyricsData>(96)
 
     private const val MAX_ARTWORK_BYTES = 40 * 1024
+    private const val MAX_REMOTE_ARTWORK_BYTES = 8 * 1024 * 1024
 
     fun getCachedArtworkBytes(uri: Uri): ByteArray? {
         val uriKey = uri.toString()
@@ -97,23 +112,49 @@ object MetadataLoader {
                 instanceFollowRedirects = true
                 doInput = true
             }
-        } catch (_: Throwable) {
+        } catch (error: Throwable) {
+            if (error is CancellationException) throw error
+            Log.w(TAG, "Remote artwork download failed (${error.javaClass.simpleName})")
             return@withContext ArtworkData(null, DefaultAmbient)
         }
+        var stage = "download"
         try {
-            val bytes = connection.inputStream.use { it.readBytes() }
+            val status = connection.responseCode
+            if (status !in 200..299) {
+                Log.w(TAG, "Remote artwork download failed (HTTP $status)")
+                return@withContext ArtworkData(null, DefaultAmbient)
+            }
+            val contentLength = connection.contentLengthLong
+            if (contentLength > MAX_REMOTE_ARTWORK_BYTES) {
+                Log.w(TAG, "Remote artwork rejected: response too large")
+                return@withContext ArtworkData(null, DefaultAmbient)
+            }
+            val bytes = connection.inputStream.use { it.readArtworkBytesUpTo(MAX_REMOTE_ARTWORK_BYTES) }
+                ?: run {
+                    Log.w(TAG, "Remote artwork rejected: stream too large")
+                    return@withContext ArtworkData(null, DefaultAmbient)
+                }
+            stage = "decode"
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext ArtworkData(null, DefaultAmbient)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                Log.w(TAG, "Remote artwork decode failed (invalid bounds)")
+                return@withContext ArtworkData(null, DefaultAmbient)
+            }
             var sample = 1
             while (bounds.outWidth / sample > maxDimPx || bounds.outHeight / sample > maxDimPx) sample *= 2
             val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply {
                 inSampleSize = sample
                 inPreferredConfig = Bitmap.Config.ARGB_8888
-            }) ?: return@withContext ArtworkData(null, DefaultAmbient)
+            }) ?: run {
+                Log.w(TAG, "Remote artwork decode failed (no bitmap)")
+                return@withContext ArtworkData(null, DefaultAmbient)
+            }
             bitmapCache.put(key, bitmap)
             ArtworkData(bitmap, Color(extractDominantColor(bitmap)))
-        } catch (_: Throwable) {
+        } catch (error: Throwable) {
+            if (error is CancellationException) throw error
+            Log.w(TAG, "Remote artwork $stage failed (${error.javaClass.simpleName})")
             ArtworkData(null, DefaultAmbient)
         } finally {
             connection.disconnect()

@@ -9,6 +9,7 @@ import android.net.Uri
 import android.provider.Settings
 import android.os.Environment
 import android.os.SystemClock
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -19,6 +20,9 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import kotlin.coroutines.cancellation.CancellationException
+
+private const val TAG = "AppUpdater"
 
 internal data class UpdateManifest(
     val versionCode: Long,
@@ -98,12 +102,19 @@ internal class AppUpdateManager(private val context: Context) {
             .putLong(KEY_STARTED, SystemClock.elapsedRealtime())
             .apply()
         val temp = File(downloadsDir, ".pocketplayer-$manifest.versionCode.apk.download")
+        var stage = "APK download"
         try {
             AppUpdaterMetadata.downloadApk(manifest.apkUrl, temp, manifest.sizeBytes)
+            stage = "APK finalization"
             require(temp.renameTo(destination)) { "cannot finalize update download" }
             prefs.edit().putString(KEY_STATUS, STATUS_SUCCESSFUL).apply()
-        } catch (_: Exception) {
+        } catch (error: Exception) {
             temp.delete()
+            if (error is CancellationException) {
+                prefs.edit().putString(KEY_STATUS, STATUS_CANCELLED).apply()
+                throw error
+            }
+            Log.w(TAG, "$stage failed (${error.javaClass.simpleName})")
             prefs.edit().putString(KEY_STATUS, STATUS_FAILED).apply()
         }
         context.sendBroadcast(Intent(DownloadManager.ACTION_DOWNLOAD_COMPLETE).putExtra(DownloadManager.EXTRA_DOWNLOAD_ID, id))
@@ -323,15 +334,24 @@ internal object AppUpdaterMetadata {
         error("redirect loop")
     }
 
-    internal suspend fun fetchLatestUpdate(): Result<UpdateManifest?> = withContext(Dispatchers.IO) {
-        runCatching {
-            if (checkedInProcess) return@runCatching null
-            val release = JSONObject(fetchText(URL(latestReleaseUrl)))
-            val assets = release.optJSONArray("assets") ?: return@runCatching null
-            val metadataUrl = assets.findAssetUrl("update.json") ?: return@runCatching null
-            val manifest = parseManifest(fetchText(metadataUrl))
+    internal suspend fun fetchLatestUpdate(force: Boolean = false): Result<UpdateManifest?> = withContext(Dispatchers.IO) {
+        if (!force && checkedInProcess) return@withContext Result.success(null)
+        var stage = "Latest release request"
+        try {
+            val releaseBody = fetchText(URL(latestReleaseUrl))
+            stage = "Release metadata parsing"
+            val assets = JSONObject(releaseBody).optJSONArray("assets") ?: return@withContext Result.success(null)
+            val metadataUrl = assets.findAssetUrl("update.json") ?: return@withContext Result.success(null)
+            stage = "Update manifest request"
+            val manifestBody = fetchText(metadataUrl)
+            stage = "Update manifest parsing/validation"
+            val manifest = parseManifest(manifestBody)
             checkedInProcess = true
-            manifest
+            Result.success(manifest)
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            Log.w(TAG, "$stage failed (${error.javaClass.simpleName})")
+            Result.failure(error)
         }
     }
 

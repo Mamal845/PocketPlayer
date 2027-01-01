@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -618,7 +619,13 @@ private fun PocketApp(player: Player?) {
     fun handleUpdateDownload(id: Long) {
         if (id == INVALID_DOWNLOAD_ID || id == handledUpdateId) return
         scope.launch {
-            val result = withContext(Dispatchers.IO) { updateManager.handleDownload(id) }
+            val result = try {
+                withContext(Dispatchers.IO) { updateManager.handleDownload(id) }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                Log.w("AppUpdater", "APK validation failed (${error.javaClass.simpleName})")
+                UpdateDownloadResult.FAILED
+            }
             when (result) {
                 UpdateDownloadResult.SUCCESS -> {
                     val file = updateManager.updateFile()
@@ -633,7 +640,12 @@ private fun PocketApp(player: Player?) {
                     }
                 }
                 UpdateDownloadResult.PENDING -> Unit
-                else -> { handledUpdateId = id; updateBusy = false; showFeedback("Update download failed") }
+                else -> {
+                    if (result != UpdateDownloadResult.CANCELLED) Log.w("AppUpdater", "APK download/validation result: $result")
+                    handledUpdateId = id
+                    updateBusy = false
+                    showFeedback("Update download failed")
+                }
             }
         }
     }
@@ -666,13 +678,17 @@ private fun PocketApp(player: Player?) {
 
     LaunchedEffect(Unit) {
         updateDownloadId = updateManager.currentDownloadId()
-        val result = AppUpdaterMetadata.fetchLatestUpdate().getOrNull()
-        if (result != null) {
+        val manifest = AppUpdaterMetadata.fetchLatestUpdate().getOrElse { error ->
+            if (error is CancellationException) throw error
+            showFeedback("Update check failed")
+            return@LaunchedEffect
+        }
+        if (manifest != null) {
             val installed = withContext(Dispatchers.IO) {
                 val info = context.packageManager.getPackageInfo(context.packageName, 0)
                 if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
             }
-            if (result.versionCode > installed) updateManifest = result
+            if (manifest.versionCode > installed) updateManifest = manifest
         }
     }
 
@@ -1634,11 +1650,13 @@ private fun PocketApp(player: Player?) {
                     onUpdate = {
                         updateBusy = true
                         scope.launch {
-                            runCatching {
-                                val id = withContext(Dispatchers.IO) { updateManager.enqueue(manifest) }
-                                updateDownloadId = id
-                                id
-                            }.onFailure { updateBusy = false; showFeedback("Update download failed") }
+                            try {
+                                updateDownloadId = withContext(Dispatchers.IO) { updateManager.enqueue(manifest) }
+                            } catch (error: Exception) {
+                                updateBusy = false
+                                if (error is CancellationException) throw error
+                                showFeedback("Update download failed")
+                            }
                         }
                     },
                     onLater = { updateManifest = null }
@@ -2245,6 +2263,7 @@ private fun QuickPickTileFlush(
     ) {
         TrackArtwork(
             uri = track.uri,
+            artworkUrl = track.artworkUrl,
             size = 46.dp,
             corner = 12.dp,
             isActive = isActive,
@@ -2293,6 +2312,7 @@ private fun QuickPickGlassCard(
     ) {
         TrackArtwork(
             uri = track.uri,
+            artworkUrl = track.artworkUrl,
             size = 160.dp,
             corner = 22.dp,
             modifier = Modifier.fillMaxSize(),
@@ -2363,6 +2383,7 @@ private fun KeepGoingCard(
     ) {
         TrackArtwork(
             uri = track.uri,
+            artworkUrl = track.artworkUrl,
             size = 130.dp,
             corner = 20.dp,
             isActive = isActive,
@@ -2434,6 +2455,7 @@ private fun RankedTrackRow(
         )
         TrackArtwork(
             uri = track.uri,
+            artworkUrl = track.artworkUrl,
             size = 40.dp,
             corner = 20.dp,
             isActive = isActive,
@@ -2489,6 +2511,7 @@ private fun GoToTile(
     ) {
         TrackArtwork(
             uri = track.uri,
+            artworkUrl = track.artworkUrl,
             size = 94.dp,
             corner = 12.dp,
             isActive = isActive,
