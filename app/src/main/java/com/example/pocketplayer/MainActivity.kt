@@ -1994,12 +1994,22 @@ private fun HomeTab(
         }
     }
 
-    val quickPicks = remember(tracks, trendingTracks) {
-        if (trendingTracks.isNotEmpty()) trendingTracks else tracks.take(12)
+    val homeTracks = remember(tracks) {
+        tracks.filter { track ->
+            track.source == TrackSource.YOUTUBE && !track.artworkUrl.isNullOrBlank()
+        }
     }
-    val keepGoingList = remember(tracks) { tracks.take(5) }
-    val pickedForYou = remember(tracks) { tracks.shuffled().take(6) }
-    val goTos = remember(tracks) { tracks.drop(1).take(6) }
+    val homeTrendingTracks = remember(trendingTracks) {
+        trendingTracks.filter { track ->
+            track.source == TrackSource.YOUTUBE && !track.artworkUrl.isNullOrBlank()
+        }
+    }
+    val quickPicks = remember(homeTracks, homeTrendingTracks) {
+        if (homeTrendingTracks.isNotEmpty()) homeTrendingTracks else homeTracks.take(12)
+    }
+    val keepGoingList = remember(homeTracks) { homeTracks.take(5) }
+    val pickedForYou = remember(homeTracks) { homeTracks.shuffled().take(6) }
+    val goTos = remember(homeTracks) { homeTracks.drop(1).take(6) }
     var selectedMood by remember { mutableStateOf("All") }
     val moods = remember { listOf("All", "Focus", "Chill", "Workout", "Energy", "Deep Sleep") }
 
@@ -2118,7 +2128,7 @@ private fun HomeTab(
                         track = track,
                         isActive = isActive,
                         isPlaying = isActive && isPlaying,
-                        onClick = { if (trendingTracks.isNotEmpty()) onPlayTrending(track) else onPlay(track) }
+                        onClick = { if (homeTrendingTracks.isNotEmpty()) onPlayTrending(track) else onPlay(track) }
                     )
                 }
             }
@@ -2894,7 +2904,7 @@ internal fun TrackArtwork(
     artworkUrl: String? = null
 ) {
     val context = LocalContext.current
-    val targetMaxDimPx = if (size <= 140.dp) 512 else 1536
+    val targetMaxDimPx = 1536
     val includePalette = false
     val remoteArtworkUrl = artworkUrl?.trim()?.takeIf { it.isNotEmpty() }
     val cachedArtwork = remember(uri, remoteArtworkUrl, targetMaxDimPx, includePalette) {
