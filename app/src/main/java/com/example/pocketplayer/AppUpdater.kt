@@ -46,6 +46,7 @@ internal enum class UpdateDownloadResult {
 internal enum class DownloadState { RUNNING, SUCCESSFUL, FAILED, CANCELLED }
 
 internal const val INVALID_DOWNLOAD_ID = -1L
+internal const val DOWNLOAD_TIMEOUT_MS = 30L * 60L * 1000L
 
 internal object UpdateApkValidation {
     fun accepts(manifestVersion: Long, apkVersion: Long, expectedSize: Long, actualSize: Long, apkPackage: String, appPackage: String): Boolean =
