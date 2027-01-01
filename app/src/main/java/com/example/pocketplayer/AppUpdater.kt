@@ -57,6 +57,9 @@ internal object UpdateApkValidation {
     fun matchesDownload(receivedId: Long, storedId: Long): Boolean =
         receivedId == storedId && receivedId != INVALID_DOWNLOAD_ID
 
+    fun remainingTimeoutMs(startedAt: Long, now: Long, timeoutMs: Long): Long =
+        (timeoutMs - (now - startedAt)).coerceAtLeast(0L)
+
     fun destinationFile(localUri: String, destination: File): File? {
         val uri = runCatching { java.net.URI(localUri) }.getOrNull() ?: return null
         if (uri.scheme != "file") return null
@@ -270,11 +273,18 @@ internal object AppUpdaterMetadata {
 
     internal fun downloadApk(initialUrl: URL, destination: File, expectedSize: Long) {
         var url = validateRedirect(initialUrl)
+        val deadline = SystemClock.elapsedRealtime() + DOWNLOAD_TIMEOUT_MS
         repeat(maxRedirects + 1) { attempt ->
+            val remainingTimeout = UpdateApkValidation.remainingTimeoutMs(
+                startedAt = deadline - DOWNLOAD_TIMEOUT_MS,
+                now = SystemClock.elapsedRealtime(),
+                timeoutMs = DOWNLOAD_TIMEOUT_MS
+            )
+            if (remainingTimeout == 0L) error("APK download timed out")
             val connection = (url.openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
-                connectTimeout = timeoutMs
-                readTimeout = timeoutMs
+                connectTimeout = minOf(timeoutMs.toLong(), remainingTimeout).toInt()
+                readTimeout = minOf(timeoutMs.toLong(), remainingTimeout).toInt()
                 requestMethod = "GET"
                 setRequestProperty("User-Agent", "PocketPlayer-Updater")
             }
@@ -294,6 +304,7 @@ internal object AppUpdaterMetadata {
                         val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                         var total = 0L
                         while (true) {
+                            if (SystemClock.elapsedRealtime() >= deadline) error("APK download timed out")
                             val count = input.read(buffer)
                             if (count < 0) break
                             total += count

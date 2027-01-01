@@ -37,6 +37,12 @@ class ApkUpdateValidationTest {
     }
 
     @Test
+    fun computesRemainingDownloadTimeoutFromOverallDeadline() {
+        assertEquals(10_000L, UpdateApkValidation.remainingTimeoutMs(1_000L, 21_000L, 30_000L))
+        assertEquals(0L, UpdateApkValidation.remainingTimeoutMs(1_000L, 31_000L, 30_000L))
+    }
+
+    @Test
     fun onlyAcceptsDownloadIdPersistedForCurrentManifest() {
         assertTrue(UpdateApkValidation.matchesDownload(9L, 9L))
         assertFalse(UpdateApkValidation.matchesDownload(8L, 9L))
