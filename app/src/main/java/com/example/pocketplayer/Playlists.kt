@@ -56,10 +56,42 @@ internal data class UserPlaylist(
     val trackIds: List<String>
 )
 
-internal fun AudioTrack.playlistKey(): String = uri.toString()
+internal fun AudioTrack.playlistKey(): String = if (source == TrackSource.YOUTUBE) id else uri.toString()
 
 private const val PLAYLISTS_PREFS = "pocketplayer_playlists"
 private const val KEY_PLAYLISTS = "user_playlists_json"
+private const val KEY_ONLINE_TRACKS = "online_tracks_cache"
+
+internal fun canonicalPlaylistKey(key: String): String {
+    val cleanKey = key.trim()
+    val videoId = cleanKey.substringAfter("yt://track?id=", "")
+    return if (cleanKey.startsWith("yt://track?id=") && youtubeVideoId.matches(videoId)) "yt_$videoId" else cleanKey
+}
+
+internal fun loadPlaylistOnlineTracks(context: Context, repository: OnlineMusicRepository): Map<String, AudioTrack> {
+    val prefs = context.getSharedPreferences(PLAYLISTS_PREFS, Context.MODE_PRIVATE)
+    val cache = runCatching { JSONObject(prefs.getString(KEY_ONLINE_TRACKS, "{}").orEmpty()) }
+        .getOrNull() ?: return emptyMap()
+    return buildMap {
+        for (key in cache.keys()) {
+            val item = cache.optJSONObject(key) ?: continue
+            val videoId = item.optString("remoteVideoId", key.removePrefix("yt_"))
+            if (!youtubeVideoId.matches(videoId) || key != "yt_$videoId" || item.optString("id", key) != key) continue
+            put(key, AudioTrack(
+                id = key,
+                title = item.optString("title").takeUnless { item.isNull("title") || it.isBlank() } ?: "Unknown Title",
+                artist = item.optString("artist").takeUnless { item.isNull("artist") || it.isBlank() } ?: "Unknown Artist",
+                album = item.optString("album").takeUnless { item.isNull("album") }.orEmpty(),
+                uri = repository.buildYouTubeUri(videoId),
+                format = item.optString("format").takeUnless { item.isNull("format") || it.isBlank() } ?: "STREAM",
+                durationMs = item.optLong("durationMs").coerceAtLeast(0L),
+                source = TrackSource.YOUTUBE,
+                remoteVideoId = videoId,
+                artworkUrl = item.optString("artworkUrl").takeIf { !item.isNull("artworkUrl") && it.isNotBlank() }
+            ))
+        }
+    }
+}
 
 private val PlaylistAccent = Color.White
 private val PlaylistDanger = Color.White
@@ -82,7 +114,7 @@ internal fun loadPlaylists(context: Context): List<UserPlaylist> {
             val trackIds = ArrayList<String>(tracksJson?.length() ?: 0)
             if (tracksJson != null) {
                 for (j in 0 until tracksJson.length()) {
-                    val key = tracksJson.optString(j).trim()
+                    val key = canonicalPlaylistKey(tracksJson.optString(j))
                     if (key.isNotEmpty() && !trackIds.contains(key)) {
                         trackIds.add(key)
                     }
@@ -96,7 +128,7 @@ internal fun loadPlaylists(context: Context): List<UserPlaylist> {
     }
 }
 
-internal fun savePlaylists(context: Context, playlists: List<UserPlaylist>) {
+internal fun savePlaylists(context: Context, playlists: List<UserPlaylist>, onlineTracks: Map<String, AudioTrack>) {
     val array = JSONArray()
     playlists.forEach { playlist ->
         val obj = JSONObject()
@@ -107,9 +139,22 @@ internal fun savePlaylists(context: Context, playlists: List<UserPlaylist>) {
         obj.put("trackIds", trackArray)
         array.put(obj)
     }
+    val cache = JSONObject()
+    onlineTracks.forEach { (key, track) ->
+        cache.put(key, JSONObject()
+            .put("id", track.id)
+            .put("title", track.title)
+            .put("artist", track.artist)
+            .put("album", track.album)
+            .put("durationMs", track.durationMs)
+            .put("artworkUrl", track.artworkUrl ?: JSONObject.NULL)
+            .put("remoteVideoId", track.remoteVideoId)
+            .put("format", track.format))
+    }
     context.getSharedPreferences(PLAYLISTS_PREFS, Context.MODE_PRIVATE)
         .edit()
         .putString(KEY_PLAYLISTS, array.toString())
+        .putString(KEY_ONLINE_TRACKS, cache.toString())
         .apply()
 }
 
@@ -600,7 +645,7 @@ internal fun PlaylistsSectionContent(
 @Composable
 internal fun PlaylistDetailView(
     playlist: UserPlaylist,
-    allTracks: List<AudioTrack>,
+    tracksByKey: Map<String, AudioTrack>,
     currentTrackId: String?,
     isPlaying: Boolean,
     bottomPadding: Dp,
@@ -611,13 +656,14 @@ internal fun PlaylistDetailView(
     onRename: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val tracksByKey = remember(allTracks) {
-        allTracks.associateBy { it.playlistKey() }
-    }
     val resolvedTracks = remember(playlist.trackIds, tracksByKey) {
         playlist.trackIds.mapNotNull { tracksByKey[it] }
     }
-    val countLabel = if (resolvedTracks.size == 1) "1 song" else "${resolvedTracks.size} songs"
+    val summary = remember(resolvedTracks) {
+        val count = if (resolvedTracks.size == 1) "1 song" else "${resolvedTracks.size} songs"
+        val durationMs = resolvedTracks.sumOf { it.durationMs.coerceAtLeast(0L) }
+        if (durationMs > 0) "$count · ${formatDuration(durationMs)}" else count
+    }
 
     Column(
         modifier = Modifier
@@ -657,7 +703,7 @@ internal fun PlaylistDetailView(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = countLabel,
+                    text = summary,
                     color = Color.White.copy(alpha = 0.58f),
                     style = MaterialTheme.typography.labelMedium
                 )
@@ -754,20 +800,8 @@ internal fun PlaylistDetailView(
                             .padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color.White.copy(alpha = 0.08f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (isActive && isPlaying) PocketIcons.PlayArrow else PocketIcons.MusicNote,
-                                contentDescription = null,
-                                tint = if (isActive) PlaylistAccent else Color.White.copy(alpha = 0.78f),
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                        TrackArtwork(track.uri, 42.dp, 10.dp, isActive = isActive, isPlaying = isPlaying,
+                            showEqualizerOverlay = isActive, artworkUrl = track.artworkUrl)
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(

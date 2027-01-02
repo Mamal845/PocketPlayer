@@ -14,6 +14,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -60,7 +61,8 @@ internal fun HomeTab(
     bottomPadding: Dp,
     listState: LazyListState,
     onOpenSettings: () -> Unit,
-    onPlay: (List<AudioTrack>, AudioTrack) -> Unit
+    onPlay: (List<AudioTrack>, AudioTrack) -> Unit,
+    onAddToPlaylist: (AudioTrack) -> Unit
 ) {
     var genre by rememberSaveable { mutableStateOf(genres.first()) }
     val historyFlow = remember(history) { history.observe() }
@@ -85,7 +87,7 @@ internal fun HomeTab(
                 GlassStyleSettingsButton(onClick = onOpenSettings)
             }
         }
-        feed("trending", "Sedang Banyak Didengar Internasional", trending, retryTrending, currentTrackId, isPlaying, onPlay)
+        feed("trending", "Sedang Banyak Didengar Internasional", trending, retryTrending, currentTrackId, isPlaying, onPlay, onAddToPlaylist)
         item(key = "genre_header", contentType = "section_title") { SectionTitle("Genre") }
         item(key = "genre_chips", contentType = "genre_chips") {
             LazyRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -100,23 +102,24 @@ internal fun HomeTab(
                 }
             }
         }
-        feed("genre_$genre", null, genreFeed, retryGenre, currentTrackId, isPlaying, onPlay)
+        feed("genre_$genre", null, genreFeed, retryGenre, currentTrackId, isPlaying, onPlay, onAddToPlaylist)
         feed("recommended", "Untuk Kamu", if (entries == null) Feed.Loading else recommended,
-            retryRecommended, currentTrackId, isPlaying, onPlay,
+            retryRecommended, currentTrackId, isPlaying, onPlay, onAddToPlaylist,
             emptyText = if (seeds.isEmpty()) "Putar lagu online untuk mendapatkan rekomendasi." else null)
     }
 }
 
 private fun LazyListScope.feed(
     key: String, title: String?, feed: Feed, retry: () -> Unit, activeId: String?, isPlaying: Boolean,
-    onPlay: (List<AudioTrack>, AudioTrack) -> Unit, emptyText: String? = null
+    onPlay: (List<AudioTrack>, AudioTrack) -> Unit, onAddToPlaylist: (AudioTrack) -> Unit, emptyText: String? = null
 ) {
     if (title != null) item(key = "${key}_title", contentType = "section_title") { SectionTitle(title) }
     item(key = "${key}_body", contentType = if (feed is Feed.Ready) "track_shelf" else "feed_status") {
         when (feed) {
             is Feed.Ready -> LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(feed.tracks, key = { it.id }, contentType = { "track_card" }) { track ->
-                    HomeTrackCard(track, track.id == activeId, track.id == activeId && isPlaying) { onPlay(feed.tracks, track) }
+                    HomeTrackCard(track, track.id == activeId, track.id == activeId && isPlaying,
+                        onAddToPlaylist = { onAddToPlaylist(track) }) { onPlay(feed.tracks, track) }
                 }
             }
             else -> Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
@@ -140,12 +143,16 @@ private fun SectionTitle(text: String) {
 }
 
 @Composable
-private fun HomeTrackCard(track: AudioTrack, active: Boolean, playing: Boolean, onClick: () -> Unit) {
+private fun HomeTrackCard(track: AudioTrack, active: Boolean, playing: Boolean, onAddToPlaylist: () -> Unit, onClick: () -> Unit) {
     Box(Modifier.size(160.dp).clip(cardShape)
         .clickable(role = Role.Button, onClickLabel = if (playing) "Jeda" else "Putar", onClick = onClick)
         .border(1.dp, Color.White.copy(alpha = if (active) 0.5f else 0.16f), cardShape)) {
         TrackArtwork(track.uri, 160.dp, 22.dp, Modifier.fillMaxSize(), artworkUrl = track.artworkUrl)
         Box(Modifier.matchParentSize().background(cardScrim))
+        IconButton(onClick = onAddToPlaylist, modifier = Modifier.align(Alignment.TopStart)) {
+            Icon(PocketIcons.PlaylistAdd, contentDescription = "Add to playlist: ${track.title}", tint = Color.White,
+                modifier = Modifier.liquidGlassPanel(CircleShape, elevated = true).padding(6.dp))
+        }
         Icon(if (playing) PocketIcons.pause else PocketIcons.play, contentDescription = null, tint = Color.White,
             modifier = Modifier.align(Alignment.TopEnd).padding(10.dp).background(Color.Black.copy(alpha = 0.6f), CircleShape).padding(6.dp))
         Column(Modifier.align(Alignment.BottomStart).padding(10.dp)) {

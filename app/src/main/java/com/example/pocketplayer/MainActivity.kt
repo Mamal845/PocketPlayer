@@ -595,6 +595,7 @@ private fun PocketApp(player: Player?) {
     }
 
     var playlists by remember { mutableStateOf(loadPlaylists(context)) }
+    var playlistOnlineTracks by remember { mutableStateOf(loadPlaylistOnlineTracks(context, onlineMusicRepository)) }
     var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
     var addToPlaylistTrack by remember { mutableStateOf<AudioTrack?>(null) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
@@ -602,9 +603,17 @@ private fun PocketApp(player: Player?) {
     var renameTargetPlaylist by remember { mutableStateOf<UserPlaylist?>(null) }
     var deleteTargetPlaylist by remember { mutableStateOf<UserPlaylist?>(null) }
 
-    fun updatePlaylists(next: List<UserPlaylist>) {
+    fun updatePlaylists(next: List<UserPlaylist>, addedTrack: AudioTrack? = null) {
+        val referencedKeys = next.flatMap { it.trackIds }.toHashSet()
+        val videoId = addedTrack?.remoteVideoId
+        if (addedTrack?.source == TrackSource.YOUTUBE && videoId != null &&
+            youtubeVideoId.matches(videoId) && addedTrack.id == "yt_$videoId"
+        ) {
+            playlistOnlineTracks = playlistOnlineTracks + (addedTrack.id to addedTrack)
+        }
+        playlistOnlineTracks = playlistOnlineTracks.filterKeys { it in referencedKeys }
         playlists = next
-        savePlaylists(context, next)
+        savePlaylists(context, next, playlistOnlineTracks)
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -788,7 +797,6 @@ private fun PocketApp(player: Player?) {
         val metadataBuilder = MediaMetadata.Builder()
             .setTitle(track.title)
             .setArtist(track.artist)
-            .setAlbumTitle(track.album.ifBlank { if (track.source == TrackSource.YOUTUBE) "YouTube Music" else "" })
             .setExtras(extras)
         val remoteArtUri = track.artworkUrl?.trim()?.takeIf { it.startsWith("http://") || it.startsWith("https://") }?.let(Uri::parse)
         if (remoteArtUri != null) metadataBuilder.setArtworkUri(remoteArtUri)
@@ -1362,7 +1370,8 @@ private fun PocketApp(player: Player?) {
                             bottomPadding = listBottomPadding,
                             listState = homeListState,
                             onOpenSettings = { glassSheetOpen = true },
-                            onPlay = ::playFromList
+                            onPlay = ::playFromList,
+                            onAddToPlaylist = { addToPlaylistTrack = it }
                         )
 
                         1 -> {
@@ -1386,12 +1395,14 @@ private fun PocketApp(player: Player?) {
                                 onPlay = { track -> playFromList(visibleTracks, track) },
                                 onToggleLike = ::toggleLike,
                                 onPlayNext = ::playNextFromQueue,
-                                onAddToQueue = ::addToQueueEnd
+                                onAddToQueue = ::addToQueueEnd,
+                                onAddToPlaylist = { addToPlaylistTrack = it }
                             )
                         }
 
                         else -> LibraryScreen(
                             tracks = tracks,
+                            playlistOnlineTracks = playlistOnlineTracks,
                             playlists = playlists,
                             selectedPlaylistId = selectedPlaylistId,
                             onSelectPlaylist = { selectedPlaylistId = it },
@@ -1652,12 +1663,8 @@ private fun PocketApp(player: Player?) {
                     onSelectPlaylist = { playlist ->
                         val key = targetTrack.playlistKey()
                         val alreadyIn = playlist.trackIds.contains(key)
-                        if (!alreadyIn) {
-                            updatePlaylists(addTrackToPlaylist(playlists, playlist.id, key))
-                            showFeedback("Added to ${playlist.name}")
-                        } else {
-                            showFeedback("Already in ${playlist.name}")
-                        }
+                        updatePlaylists(addTrackToPlaylist(playlists, playlist.id, key), targetTrack)
+                        showFeedback(if (alreadyIn) "Already in ${playlist.name}" else "Added to ${playlist.name}")
                         addToPlaylistTrack = null
                     },
                     onDismiss = { addToPlaylistTrack = null }
@@ -1672,7 +1679,7 @@ private fun PocketApp(player: Player?) {
                         val (nextList, created) = createPlaylistAndReturn(playlists, name)
                         val pendingTrack = createAndAddTrack
                         if (created != null && pendingTrack != null) {
-                            updatePlaylists(addTrackToPlaylist(nextList, created.id, pendingTrack.playlistKey()))
+                            updatePlaylists(addTrackToPlaylist(nextList, created.id, pendingTrack.playlistKey()), pendingTrack)
                             showFeedback("Added to ${created.name}")
                         } else {
                             updatePlaylists(nextList)
@@ -2097,7 +2104,7 @@ private fun LibraryTab(
     if (selectedPlaylist != null) {
         PlaylistDetailView(
             playlist = selectedPlaylist,
-            allTracks = tracks,
+            tracksByKey = remember(tracks) { tracks.associateBy { it.playlistKey() } },
             currentTrackId = currentTrackId,
             isPlaying = isPlaying,
             bottomPadding = bottomPadding,
@@ -2215,7 +2222,8 @@ private fun SearchTab(
     onPlay: (AudioTrack) -> Unit,
     onToggleLike: (AudioTrack) -> Unit,
     onPlayNext: (AudioTrack) -> Unit,
-    onAddToQueue: (AudioTrack) -> Unit
+    onAddToQueue: (AudioTrack) -> Unit,
+    onAddToPlaylist: (AudioTrack) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         OutlinedTextField(
@@ -2315,7 +2323,8 @@ private fun SearchTab(
                         onPlay = { onPlay(track) },
                         onToggleLike = { onToggleLike(track) },
                         onPlayNext = { onPlayNext(track) },
-                        onAddToQueue = { onAddToQueue(track) }
+                        onAddToQueue = { onAddToQueue(track) },
+                        onAddToPlaylist = { onAddToPlaylist(track) }
                     )
                 }
             }
@@ -2331,7 +2340,8 @@ private fun TrackRowCard(
     onPlay: () -> Unit,
     onToggleLike: () -> Unit,
     onPlayNext: () -> Unit,
-    onAddToQueue: () -> Unit
+    onAddToQueue: () -> Unit,
+    onAddToPlaylist: (() -> Unit)? = null
 ) {
     val titleColor by animateColorAsState(
         targetValue = if (isActive) AccentSky else Color.White,
@@ -2420,7 +2430,7 @@ private fun TrackRowCard(
                 ) {
                     Icon(
                         imageVector = PocketIcons.MoreVert,
-                        contentDescription = "Queue options",
+                        contentDescription = "Track options",
                         tint = Color.White.copy(alpha = 0.55f),
                         modifier = Modifier.size(19.dp)
                     )
@@ -2453,6 +2463,16 @@ private fun TrackRowCard(
                             onAddToQueue()
                         }
                     )
+                    if (track.source == TrackSource.YOUTUBE && onAddToPlaylist != null) {
+                        DropdownMenuItem(
+                            text = { Text("Add to playlist", color = Color.White) },
+                            leadingIcon = { Icon(PocketIcons.PlaylistAdd, contentDescription = null, tint = Color.White) },
+                            onClick = {
+                                menuExpanded = false
+                                onAddToPlaylist()
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -4539,7 +4559,7 @@ private fun formatAudioCodec(raw: String?): String {
     }
 }
 
-private fun formatDuration(ms: Long): String {
+internal fun formatDuration(ms: Long): String {
     val totalSec = ms.coerceAtLeast(0L) / 1000L
     val mins = totalSec / 60L
     val secs = totalSec % 60L

@@ -115,7 +115,7 @@ internal class OnlineMusicRepository {
                 id = "yt_$videoId", title = item.name,
                 artist = item.uploaderName?.takeIf { it.isNotBlank() } ?: "Unknown Artist",
                 durationMs = item.duration * 1000, uri = buildYouTubeUri(videoId),
-                format = "STREAM", album = "YouTube Music", source = TrackSource.YOUTUBE,
+                format = "STREAM", source = TrackSource.YOUTUBE,
                 remoteVideoId = videoId,
                 artworkUrl = bestArtwork(item.thumbnails.map { ArtworkThumbnail(it.url, it.width, it.height) })
             )

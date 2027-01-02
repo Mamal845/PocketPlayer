@@ -59,6 +59,7 @@ internal enum class LibraryDestination {
 @Composable
 internal fun LibraryScreen(
     tracks: List<AudioTrack>,
+    playlistOnlineTracks: Map<String, AudioTrack>,
     playlists: List<UserPlaylist>,
     selectedPlaylistId: String?,
     onSelectPlaylist: (String?) -> Unit,
@@ -80,6 +81,9 @@ internal fun LibraryScreen(
     var selectedPlaylist by remember { mutableStateOf<UserPlaylist?>(null) }
     var selectedArtist by remember { mutableStateOf<String?>(null) }
     var selectedAlbum by remember { mutableStateOf<String?>(null) }
+    val playlistTracksByKey = remember(tracks, playlistOnlineTracks) {
+        tracks.associateBy { it.playlistKey() } + playlistOnlineTracks
+    }
 
     val selected = selectedPlaylistId?.let { id -> playlists.firstOrNull { it.id == id } } ?: selectedPlaylist
     if (selected != null && destination == LibraryDestination.ROOT) {
@@ -121,6 +125,7 @@ internal fun LibraryScreen(
         )
         LibraryDestination.PLAYLISTS -> LibraryPlaylists(
             playlists = playlists,
+            tracksByKey = playlistTracksByKey,
             bottomPadding = bottomPadding,
             listState = listState2,
             onBack = returnToLibraryRoot,
@@ -139,7 +144,7 @@ internal fun LibraryScreen(
         LibraryDestination.PLAYLIST_DETAIL -> if (selected != null) {
             PlaylistDetailView(
                 playlist = selected,
-                allTracks = tracks,
+                tracksByKey = playlistTracksByKey,
                 currentTrackId = currentTrackId,
                 isPlaying = isPlaying,
                 bottomPadding = bottomPadding,
@@ -423,6 +428,7 @@ private fun LibraryGridCard(
 @Composable
 private fun LibraryPlaylists(
     playlists: List<UserPlaylist>,
+    tracksByKey: Map<String, AudioTrack>,
     bottomPadding: Dp,
     listState: LazyListState,
     onBack: () -> Unit,
@@ -472,8 +478,12 @@ private fun LibraryPlaylists(
                 contentPadding = PaddingValues(bottom = bottomPadding)
             ) {
                 items(playlists, key = { it.id }, contentType = { "playlist_row" }) { playlist ->
+                    val resolvedTracks = remember(playlist.trackIds, tracksByKey) {
+                        playlist.trackIds.mapNotNull { tracksByKey[it] }
+                    }
                     LibraryPlaylistRow(
                         playlist = playlist,
+                        tracks = resolvedTracks,
                         currentTrackId = currentTrackId,
                         isPlaying = isPlaying,
                         onOpen = onOpen,
@@ -494,6 +504,7 @@ private fun LibraryPlaylists(
 @Composable
 private fun LibraryPlaylistRow(
     playlist: UserPlaylist,
+    tracks: List<AudioTrack>,
     currentTrackId: String?,
     isPlaying: Boolean,
     onOpen: (UserPlaylist) -> Unit,
@@ -514,11 +525,16 @@ private fun LibraryPlaylistRow(
             .padding(12.dp)
         , verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier.size(52.dp).background(Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(imageVector = PocketIcons.PlaylistPlay, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
+        val cover = tracks.firstOrNull()
+        if (cover != null) {
+            TrackArtwork(cover.uri, 52.dp, 12.dp, artworkUrl = cover.artworkUrl)
+        } else {
+            Box(
+                modifier = Modifier.size(52.dp).background(Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(imageVector = PocketIcons.PlaylistPlay, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
+            }
         }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -531,7 +547,7 @@ private fun LibraryPlaylistRow(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "${playlist.trackIds.size} lagu",
+                text = "${tracks.size} lagu",
                 color = Color.White.copy(alpha = 0.55f),
                 style = MaterialTheme.typography.labelMedium
             )

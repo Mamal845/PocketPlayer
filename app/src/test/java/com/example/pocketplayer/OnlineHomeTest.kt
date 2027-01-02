@@ -19,6 +19,18 @@ class OnlineHomeTest {
             artworkCandidates("https://notytimg.com/vi/id/default.jpg"))
     }
 
+    @Test fun mixedPlaylistKeepsOrderAndSharedTrackWhenRemovedFromOnePlaylist() {
+        val local = "content://media/external/audio/media/42"
+        val online = "yt_12345678901"
+        val keys = listOf(local, "yt://track?id=12345678901", online).map(::canonicalPlaylistKey).distinct()
+        assertEquals(listOf(local, online), keys)
+
+        val playlists = listOf(UserPlaylist("one", "One", keys), UserPlaylist("two", "Two", listOf(online)))
+        assertEquals(playlists, addTrackToPlaylist(playlists, "one", online))
+        assertEquals(listOf(listOf(local), listOf(online)),
+            removeTrackFromPlaylist(playlists, "one", online).map { it.trackIds })
+    }
+
     @Test fun historyRoundTripsDeduplicatesAndKeepsRecentSeeds() {
         fun entry(n: Int, artist: String = "Artist $n") =
             ListeningEntry("yt_$n", "Song $n", artist, 1000, null, "%011d".format(n), 1, n.toLong())
