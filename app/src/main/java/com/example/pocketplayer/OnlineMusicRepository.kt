@@ -1,6 +1,13 @@
 package com.example.pocketplayer
 
 import android.net.Uri
+import android.os.SystemClock
+import org.schabi.newpipe.extractor.InfoItem
+import org.schabi.newpipe.extractor.kiosk.KioskInfo
+import org.schabi.newpipe.extractor.localization.ContentCountry
+import org.schabi.newpipe.extractor.localization.Localization
+import org.schabi.newpipe.extractor.stream.StreamType
+import org.schabi.newpipe.extractor.exceptions.ParsingException
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -44,34 +51,75 @@ internal class OnlineMusicRepository {
         }
     }
 
-    suspend fun searchSongs(query: String): Result<List<AudioTrack>> = safeIoCall {
-        val cleanQuery = query.trim()
-        if (cleanQuery.isEmpty()) return@safeIoCall emptyList()
+    private val homeCache = ConcurrentHashMap<String, Pair<Long, List<AudioTrack>>>()
 
+    suspend fun searchSongs(query: String): Result<List<AudioTrack>> = safeIoCall { songs(query) }
+
+    private fun songs(query: String): List<AudioTrack> {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isEmpty()) return emptyList()
         val searchQuery = ServiceList.YouTube.searchQHFactory.fromQuery(
-            cleanQuery,
-            listOf(YoutubeSearchQueryHandlerFactory.MUSIC_SONGS),
-            ""
+            cleanQuery, listOf(YoutubeSearchQueryHandlerFactory.MUSIC_SONGS), ""
         )
-        val info = SearchInfo.getInfo(ServiceList.YouTube, searchQuery)
-        info.relatedItems.filterIsInstance<StreamInfoItem>().mapNotNull { item ->
-            val videoId = Uri.parse(item.url).getQueryParameter("v")
-                ?: item.url.substringAfterLast('/').substringBefore('?').takeIf { it.isNotBlank() }
-                ?: return@mapNotNull null
-            AudioTrack(
-                id = "yt_$videoId",
-                title = item.name,
-                artist = item.uploaderName.takeIf { it.isNotBlank() } ?: "Unknown Artist",
-                durationMs = item.duration.coerceAtLeast(0L) * 1_000L,
-                uri = buildYouTubeUri(videoId),
-                format = "STREAM",
-                album = "YouTube Music",
-                source = TrackSource.YOUTUBE,
-                remoteVideoId = videoId,
-                artworkUrl = item.thumbnails.lastOrNull()?.url
-            )
+        return youtubeTracks(SearchInfo.getInfo(ServiceList.YouTube, searchQuery).relatedItems)
+    }
+
+    private suspend fun homeFeed(key: String, load: () -> List<AudioTrack>) = safeIoCall {
+        homeCache[key]?.takeIf { SystemClock.elapsedRealtime() - it.first < 15 * 60_000L }
+            ?.let { return@safeIoCall it.second }
+        load().take(16).also { tracks ->
+            if (tracks.isNotEmpty()) homeCache[key] = SystemClock.elapsedRealtime() to tracks
         }
     }
+
+    suspend fun globalTrending() = homeFeed("trending") {
+        val kiosk = try {
+            val extractor = ServiceList.YouTube.kioskList.getExtractorById("trending_music", null).apply {
+                forceLocalization(Localization("en", "US"))
+                forceContentCountry(ContentCountry("US"))
+                fetchPage()
+            }
+            youtubeTracks(KioskInfo.getInfo(extractor).relatedItems)
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            emptyList()
+        }
+        // ponytail: the music kiosk is regional, not a world chart; search global charts if it goes away.
+        kiosk.ifEmpty { songs("global top music charts") }
+    }
+
+    suspend fun genreSongs(genre: String) = homeFeed("genre:$genre") { songs("$genre music") }
+
+    suspend fun recommendedSongs(seeds: List<String>, recentIds: Set<String>) = safeIoCall {
+        val tracks = mutableListOf<AudioTrack>()
+        var failure: Throwable? = null
+        for (seed in seeds.take(3)) {
+            homeFeed("artist:$seed") { songs("$seed similar artists songs") }
+                .fold({ tracks += it.take(8) }, { failure = it })
+        }
+        if (tracks.isEmpty()) failure?.let { throw it }
+        val unique = tracks.distinctBy { it.id }
+        unique.filterNot { it.remoteVideoId in recentIds }.takeIf { it.size >= 4 }?.take(16)
+            ?: unique.take(16)
+    }
+
+    private fun youtubeTracks(items: List<InfoItem>): List<AudioTrack> = items.asSequence()
+        .filterIsInstance<StreamInfoItem>()
+        .filter { it.streamType in listOf(StreamType.VIDEO_STREAM, StreamType.AUDIO_STREAM) &&
+            it.name.isNotBlank() && it.duration in 1..Long.MAX_VALUE / 1000 }
+        .mapNotNull { item ->
+            val videoId = try { ServiceList.YouTube.streamLHFactory.getId(item.url) }
+                catch (_: ParsingException) { return@mapNotNull null }
+            if (!youtubeVideoId.matches(videoId)) return@mapNotNull null
+            AudioTrack(
+                id = "yt_$videoId", title = item.name,
+                artist = item.uploaderName?.takeIf { it.isNotBlank() } ?: "Unknown Artist",
+                durationMs = item.duration * 1000, uri = buildYouTubeUri(videoId),
+                format = "STREAM", album = "YouTube Music", source = TrackSource.YOUTUBE,
+                remoteVideoId = videoId,
+                artworkUrl = bestArtwork(item.thumbnails.map { ArtworkThumbnail(it.url, it.width, it.height) })
+            )
+        }.distinctBy { it.id }.toList()
 
     suspend fun resolveStream(videoId: String, forceRefresh: Boolean = false): Result<ResolvedStream> = safeIoCall {
         val now = System.currentTimeMillis()
@@ -135,7 +183,7 @@ internal class OnlineMusicRepository {
 
     fun buildYouTubeUri(videoId: String): Uri = Uri.parse("yt://track?id=$videoId")
 
-    private suspend fun <T> safeIoCall(block: () -> T): Result<T> = withContext(Dispatchers.IO) {
+    private suspend fun <T> safeIoCall(block: suspend () -> T): Result<T> = withContext(Dispatchers.IO) {
         try {
             Result.success(block())
         } catch (e: CancellationException) {

@@ -81,7 +81,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -252,19 +251,6 @@ private val NonMusicKeywords = listOf(
     "Telegram"
 )
 private val TimestampNameRegex = Regex("""^\d{8}_\d{6}$""")
-
-private val KeepGoingScrimBrush = Brush.verticalGradient(
-    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)),
-    startY = 60f
-)
-
-private val QuickPickFill = Color.White.copy(alpha = 0.06f)
-private val QuickPickRim = Color.White.copy(alpha = 0.16f)
-private val QuickPickActiveRim = Color.White.copy(alpha = 0.35f)
-private val QuickPickScrim = Brush.verticalGradient(
-    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.80f)),
-    startY = 90f
-)
 
 internal enum class LiquidType {
     ICON, CARD, ROW, PILL
@@ -542,7 +528,7 @@ private fun PocketApp(player: Player?) {
     var searchMode by remember { mutableStateOf(SearchMode.LOCAL) }
     var onlineSearchState by remember { mutableStateOf<OnlineSearchState>(OnlineSearchState.Idle) }
     var onlineSearchRetry by remember { mutableIntStateOf(0) }
-    var trendingTracks by remember { mutableStateOf(emptyList<AudioTrack>()) }
+    val listeningHistory = remember(context) { ListeningHistory(context) }
 
     fun openFullPlayer() {
         if (fullPlayerMounted) return
@@ -605,15 +591,6 @@ private fun PocketApp(player: Player?) {
             },
             onFailure = { error -> OnlineSearchState.Error(error.message ?: "Pencarian online gagal") }
         )
-    }
-
-    LaunchedEffect(trendingTracks) {
-        trendingTracks.take(12).forEach { track ->
-            val videoId = track.remoteVideoId ?: return@forEach
-            if (OnlineMusicRepository.getCachedStreamShared(videoId) == null) {
-                onlineMusicRepository.resolveStream(videoId)
-            }
-        }
     }
 
     fun handleUpdateDownload(id: Long) {
@@ -1238,13 +1215,6 @@ private fun PocketApp(player: Player?) {
         }
     }
 
-    LaunchedEffect(Unit) {
-        val result = onlineMusicRepository.searchSongs("top music Indonesia")
-        trendingTracks = result.getOrDefault(emptyList()).take(12)
-    }
-
-    val onHomePlay = remember(tracks) { { track: AudioTrack -> playFromList(tracks, track) } }
-
     MaterialTheme(
         colorScheme = darkColorScheme(
             background = Color.Black,
@@ -1275,7 +1245,7 @@ private fun PocketApp(player: Player?) {
                     .statusBarsPadding()
                     .padding(horizontal = 18.dp)
             ) {
-                TopHeader(trackCount = tracks.size)
+                TopHeader(trackCount = tracks.size.takeUnless { tab == 0 })
 
                 Spacer(Modifier.height(14.dp))
 
@@ -1290,18 +1260,14 @@ private fun PocketApp(player: Player?) {
                 ) { currentTab ->
                     when (currentTab) {
                         0 -> HomeTab(
-                            tracks = tracks,
-                            trendingTracks = trendingTracks,
+                            repository = onlineMusicRepository,
+                            history = listeningHistory,
                             currentTrackId = currentTrackId,
                             isPlaying = isPlaying,
                             bottomPadding = listBottomPadding,
                             listState = homeListState,
                             onOpenSettings = { glassSheetOpen = true },
-                            onPlayTrending = { track -> playFromList(trendingTracks, track) },
-                            onPlay = onHomePlay,
-                            onToggleLike = ::toggleLike,
-                            onPlayNext = ::playNextFromQueue,
-                            onAddToQueue = ::addToQueueEnd
+                            onPlay = ::playFromList
                         )
 
                         1 -> {
@@ -1890,7 +1856,7 @@ private fun FullPlayerPresentation(
 }
 
 @Composable
-private fun TopHeader(trackCount: Int) {
+private fun TopHeader(trackCount: Int?) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1925,7 +1891,11 @@ private fun TopHeader(trackCount: Int) {
                     maxLines = 1
                 )
                 Text(
-                    text = if (trackCount > 0) "$trackCount songs" else "Local audio",
+                    text = when {
+                        trackCount == null -> "Musik online"
+                        trackCount > 0 -> "$trackCount songs"
+                        else -> "Local audio"
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     color = Color.White.copy(alpha = 0.55f),
                     maxLines = 1
@@ -1963,568 +1933,6 @@ private fun GlassPillButton(
             color = Color.White,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold
-        )
-    }
-}
-
-@Composable
-private fun HomeTab(
-    tracks: List<AudioTrack>,
-    currentTrackId: String?,
-    isPlaying: Boolean,
-    bottomPadding: Dp,
-    listState: LazyListState,
-    trendingTracks: List<AudioTrack>,
-    onOpenSettings: () -> Unit,
-    onPlayTrending: (AudioTrack) -> Unit,
-    onPlay: (AudioTrack) -> Unit,
-    onToggleLike: (AudioTrack) -> Unit,
-    onPlayNext: (AudioTrack) -> Unit,
-    onAddToQueue: (AudioTrack) -> Unit
-) {
-    fun currentGreeting(): String {
-        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
-        return when (hour) {
-            in 5..11 -> "Good morning"
-            in 12..16 -> "Good afternoon"
-            in 17..20 -> "Good evening"
-            else -> "Good night"
-        }
-    }
-
-    var greeting by remember { mutableStateOf(currentGreeting()) }
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                val updated = currentGreeting()
-                if (updated != greeting) greeting = updated
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(60_000L)
-            val updated = currentGreeting()
-            if (updated != greeting) greeting = updated
-        }
-    }
-
-    val homeTracks = remember(tracks) {
-        val filtered = tracks.filter { track ->
-            track.source == TrackSource.YOUTUBE && !track.artworkUrl.isNullOrBlank()
-        }
-        if (filtered.isNotEmpty()) filtered else tracks
-    }
-    val homeTrendingTracks = remember(trendingTracks) {
-        val filtered = trendingTracks.filter { track ->
-            track.source == TrackSource.YOUTUBE && !track.artworkUrl.isNullOrBlank()
-        }
-        if (filtered.isNotEmpty()) filtered else trendingTracks
-    }
-    val quickPicks = remember(homeTracks, homeTrendingTracks) {
-        if (homeTrendingTracks.isNotEmpty()) homeTrendingTracks else homeTracks.take(12)
-    }
-    val keepGoingList = remember(homeTracks) { homeTracks.take(5) }
-    val pickedForYou = remember(homeTracks) { homeTracks.shuffled().take(6) }
-    val goTos = remember(homeTracks) { homeTracks.drop(1).take(6) }
-    var selectedMood by remember { mutableStateOf("All") }
-    val moods = remember { listOf("All", "Focus", "Chill", "Workout", "Energy", "Deep Sleep") }
-
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxSize().background(Color.Black),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        contentPadding = PaddingValues(bottom = bottomPadding)
-    ) {
-        // Greeting & Streak
-        item(key = "home_header", contentType = "home_header") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = greeting,
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    )
-                    Text(
-                        text = "Ready for your sound journey",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.55f)
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .liquidGlassPill(PillShape, true)
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(text = "🔥", fontSize = 14.sp)
-                            Text(
-                                text = "5 day streak",
-                                color = Color.White,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                    GlassStyleSettingsButton(onClick = onOpenSettings)
-                }
-            }
-        }
-
-        // Mood Chips
-        item(key = "mood_chips", contentType = "mood_chips") {
-            LazyRow(
-                modifier = Modifier.padding(top = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(horizontal = 2.dp)
-            ) {
-                items(
-                    items = moods,
-                    key = { "mood_$it" },
-                    contentType = { "mood_chip" }
-                ) { mood ->
-                    val selected = selectedMood == mood
-                    val moodInteraction = remember { MutableInteractionSource() }
-                    Box(
-                        modifier = Modifier
-                            .liquidClickable(interactionSource = moodInteraction, shape = PillShape, type = LiquidType.PILL, onClick = { selectedMood = mood })
-                            .liquidGlassPill(PillShape, selected)
-                            .padding(horizontal = 16.dp, vertical = 8.dp)
-                    ) {
-                        Text(
-                            text = mood,
-                            color = if (selected) Color.White else Color.White.copy(alpha = 0.78f),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-            }
-        }
-
-        // Quick Picks â€” horizontal scrollable 1:1 cards ala Spotify
-        item(key = "quick_pick_header", contentType = "section_header") {
-            Text(
-                text = "Sedang Banyak Didengar di Indonesia",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-                modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
-            )
-        }
-        item(key = "quick_picks_row", contentType = "quick_picks_row") {
-            LazyRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(horizontal = 18.dp)
-            ) {
-                items(
-                    items = quickPicks,
-                    key = { it.id },
-                    contentType = { "quick_pick_card" }
-                ) { track ->
-                    val isActive = track.id == currentTrackId
-                    QuickPickGlassCard(
-                        track = track,
-                        isActive = isActive,
-                        isPlaying = isActive && isPlaying,
-                        onClick = { if (homeTrendingTracks.isNotEmpty()) onPlayTrending(track) else onPlay(track) }
-                    )
-                }
-            }
-        }
-
-        // Portrait "Keep going" cards with bottom tinted scrim + Play button
-        item(key = "keep_going_section", contentType = "keep_going_section") {
-            Column(
-                modifier = Modifier.padding(top = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "Keep Going",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(
-                        items = keepGoingList,
-                        key = { "keep_${it.id}" },
-                        contentType = { "keep_going_card" }
-                    ) { track ->
-                        KeepGoingCard(
-                            track = track,
-                            isActive = track.id == currentTrackId,
-                            isPlaying = track.id == currentTrackId && isPlaying,
-                            onClick = { onPlay(track) }
-                        )
-                    }
-                }
-            }
-        }
-
-        // Ranked "Picked for you" list
-        item(key = "picked_for_you_header", contentType = "section_header") {
-            Text(
-                text = "Picked For You",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-                modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
-            )
-        }
-        itemsIndexed(
-            items = pickedForYou,
-            key = { _, track -> "picked_${track.id}" },
-            contentType = { _, _ -> "ranked_track_row" }
-        ) { index, track ->
-            val isActive = track.id == currentTrackId
-            RankedTrackRow(
-                rank = index + 1,
-                track = track,
-                isActive = isActive,
-                isPlaying = isActive && isPlaying,
-                onPlay = { onPlay(track) },
-                onToggleLike = { onToggleLike(track) }
-            )
-        }
-
-        // "Your go-tos" horizontal row
-        item(key = "go_tos_section", contentType = "go_tos_section") {
-            Column(
-                modifier = Modifier.padding(top = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "Your Go-Tos",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(
-                        items = goTos,
-                        key = { "goto_${it.id}" },
-                        contentType = { "go_to_tile" }
-                    ) { track ->
-                        GoToTile(
-                            track = track,
-                            isActive = track.id == currentTrackId,
-                            isPlaying = track.id == currentTrackId && isPlaying,
-                            onClick = { onPlay(track) }
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun QuickPickTileFlush(
-    track: AudioTrack,
-    isActive: Boolean,
-    isPlaying: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    Row(
-        modifier = modifier
-            .liquidClickable(interactionSource = interactionSource, shape = RoundedCornerShape(16.dp), type = LiquidType.CARD, onClick = onClick)
-            .liquidGlassCard(RoundedCornerShape(16.dp))
-            .padding(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        TrackArtwork(
-            uri = track.uri,
-            artworkUrl = track.artworkUrl,
-            size = 46.dp,
-            corner = 12.dp,
-            isActive = isActive,
-            isPlaying = isPlaying,
-            showEqualizerOverlay = isActive
-        )
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = track.title,
-                color = if (isActive) AccentSky else Color.White,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = track.artist,
-                color = Color.White.copy(alpha = 0.52f),
-                style = MaterialTheme.typography.labelSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
-private fun QuickPickGlassCard(
-    track: AudioTrack,
-    isActive: Boolean,
-    isPlaying: Boolean,
-    onClick: () -> Unit
-) {
-    val rim = if (isActive) QuickPickActiveRim else QuickPickRim
-    val rimWidth = if (isActive) 1.0.dp else 0.75.dp
-    Box(
-        modifier = Modifier
-            .size(160.dp)
-            .aspectRatio(1f)
-            .clickable(onClick = onClick)
-            .background(QuickPickFill, RoundedCornerShape(22.dp))
-            .border(rimWidth, rim, RoundedCornerShape(22.dp))
-    ) {
-        TrackArtwork(
-            uri = track.uri,
-            artworkUrl = track.artworkUrl,
-            size = 160.dp,
-            corner = 22.dp,
-            modifier = Modifier.fillMaxSize(),
-            isActive = isActive,
-            isPlaying = isPlaying
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(QuickPickScrim)
-                .clip(RoundedCornerShape(22.dp))
-        )
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(10.dp)
-                .width(140.dp)
-            , verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = track.title,
-                color = Color.White,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = if (track.artist.isNotBlank()) track.artist else "Unknown Artist",
-                color = Color.White.copy(alpha = 0.6f),
-                style = MaterialTheme.typography.labelMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Box(
-            modifier = Modifier
-                .size(34.dp)
-                .clickable(onClick = onClick)
-                .background(if (isActive) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.10f), CircleShape)
-                .border(0.75.dp, if (isActive) Color.White else Color.White.copy(alpha = 0.2f), CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = if (isPlaying) PocketIcons.pause else PocketIcons.play,
-                contentDescription = if (isPlaying) "Pause" else "Play",
-                tint = Color.White,
-                modifier = Modifier.size(18.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun KeepGoingCard(
-    track: AudioTrack,
-    isActive: Boolean,
-    isPlaying: Boolean,
-    onClick: () -> Unit
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    Box(
-        modifier = Modifier
-            .width(130.dp)
-            .height(180.dp)
-            .liquidClickable(interactionSource = interactionSource, shape = RoundedCornerShape(20.dp), type = LiquidType.CARD, onClick = onClick)
-            .liquidGlassCard(RoundedCornerShape(20.dp))
-    ) {
-        TrackArtwork(
-            uri = track.uri,
-            artworkUrl = track.artworkUrl,
-            size = 130.dp,
-            corner = 20.dp,
-            isActive = isActive,
-            isPlaying = isPlaying,
-            showEqualizerOverlay = isActive
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(KeepGoingScrimBrush)
-        )
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(
-                text = track.title,
-                color = Color.White,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.25f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = PocketIcons.play,
-                    contentDescription = "Play",
-                    tint = Color.White,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun RankedTrackRow(
-    rank: Int,
-    track: AudioTrack,
-    isActive: Boolean,
-    isPlaying: Boolean,
-    onPlay: () -> Unit,
-    onToggleLike: () -> Unit
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .liquidClickable(interactionSource = interactionSource, shape = CircleShape, type = LiquidType.ROW, onClick = onPlay)
-            .liquidGlassRow(CircleShape, isActive)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text(
-            text = "0$rank",
-            color = if (isActive) AccentSky else Color.White.copy(alpha = 0.45f),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.width(26.dp)
-        )
-        TrackArtwork(
-            uri = track.uri,
-            artworkUrl = track.artworkUrl,
-            size = 40.dp,
-            corner = 20.dp,
-            isActive = isActive,
-            isPlaying = isPlaying,
-            showEqualizerOverlay = isActive
-        )
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = track.title,
-                color = if (isActive) AccentSky else Color.White,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = track.artist,
-                color = Color.White.copy(alpha = 0.55f),
-                style = MaterialTheme.typography.labelSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        IconButton(onClick = onToggleLike) {
-            Icon(
-                imageVector = if (track.liked) PocketIcons.Favorite else PocketIcons.FavoriteBorder,
-                contentDescription = "Like",
-                tint = if (track.liked) Color.White else Color.White.copy(alpha = 0.45f),
-                modifier = Modifier.size(18.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun GoToTile(
-    track: AudioTrack,
-    isActive: Boolean,
-    isPlaying: Boolean,
-    onClick: () -> Unit
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    Column(
-        modifier = Modifier
-            .width(110.dp)
-            .liquidClickable(interactionSource = interactionSource, shape = RoundedCornerShape(16.dp), type = LiquidType.CARD, onClick = onClick)
-            .liquidGlassCard(RoundedCornerShape(16.dp))
-            .padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        TrackArtwork(
-            uri = track.uri,
-            artworkUrl = track.artworkUrl,
-            size = 94.dp,
-            corner = 12.dp,
-            isActive = isActive,
-            isPlaying = isPlaying,
-            showEqualizerOverlay = isActive
-        )
-        Text(
-            text = track.title,
-            color = if (isActive) AccentSky else Color.White,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -2926,30 +2334,34 @@ internal fun TrackArtwork(
     isActive: Boolean = false,
     isPlaying: Boolean = false,
     showEqualizerOverlay: Boolean = false,
-    artworkUrl: String? = null
+    artworkUrl: String? = null,
+    targetMaxDimPx: Int = when {
+        size <= 56.dp -> 256
+        size < 100.dp -> 320
+        else -> 768
+    }
 ) {
     val context = LocalContext.current
-    val targetMaxDimPx = if (size <= 140.dp) 256 else 1536
     val includePalette = false
     val remoteArtworkUrl = artworkUrl?.trim()?.takeIf { it.isNotEmpty() }
     val cachedArtwork = remember(uri, remoteArtworkUrl, targetMaxDimPx, includePalette) {
-        if (remoteArtworkUrl == null) MetadataLoader.getCachedArtwork(uri, targetMaxDimPx, includePalette) else null
+        if (remoteArtworkUrl == null) MetadataLoader.getCachedArtwork(uri, targetMaxDimPx, includePalette)
+        else MetadataLoader.getCachedArtworkUrl(remoteArtworkUrl, targetMaxDimPx)?.let { ArtworkData(it, Color.Black) }
     }
     var artwork by remember(uri, remoteArtworkUrl, targetMaxDimPx, includePalette) {
         mutableStateOf(cachedArtwork)
     }
     LaunchedEffect(uri, remoteArtworkUrl, targetMaxDimPx, includePalette) {
+        if (artwork != null) return@LaunchedEffect
         artwork = if (remoteArtworkUrl != null) {
-            MetadataLoader.loadArtworkUrl(remoteArtworkUrl, targetMaxDimPx)
-        } else if (artwork == null) {
+            MetadataLoader.loadArtworkUrl(remoteArtworkUrl, targetMaxDimPx, includePalette = false)
+        } else {
             MetadataLoader.loadArtwork(
                 context = context,
                 uri = uri,
                 maxDimPx = targetMaxDimPx,
                 includePalette = includePalette
             )
-        } else {
-            artwork
         }
     }
     val bitmap = artwork?.bitmap
@@ -3711,6 +3123,7 @@ private fun FullPlayerOverlay(
                             uri = track.uri,
                             artworkUrl = track.artworkUrl,
                             size = 248.dp,
+                            targetMaxDimPx = 1536,
                             corner = 24.dp,
                             isActive = isPlaying,
                             isPlaying = isPlaying,

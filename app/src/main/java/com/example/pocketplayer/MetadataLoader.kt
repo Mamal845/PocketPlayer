@@ -10,6 +10,10 @@ import android.util.LruCache
 import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -65,7 +69,7 @@ object MetadataLoader {
 
     private val maxKb = (Runtime.getRuntime().maxMemory() / 1024L / 8L)
         .toInt()
-        .coerceIn(4096, 20480)
+        .coerceIn(1024, 32768)
 
     private val bitmapCache = object : LruCache<String, Bitmap>(maxKb) {
         override fun sizeOf(key: String, value: Bitmap): Int = max(1, value.byteCount / 1024)
@@ -98,67 +102,61 @@ object MetadataLoader {
         return compressThumbnailBytes(bitmap, maxDimPx, quality)
     }
 
-    suspend fun loadArtworkUrl(url: String, maxDimPx: Int = 1024): ArtworkData = withContext(Dispatchers.IO) {
-        val scheme = Uri.parse(url).scheme?.lowercase()
-        if (scheme != "http" && scheme != "https") return@withContext ArtworkData(null, DefaultAmbient)
-        val key = "$url#$maxDimPx"
-        bitmapCache.get(key)?.let { bitmap ->
-            return@withContext ArtworkData(bitmap, Color(extractDominantColor(bitmap)))
-        }
-        val connection = try {
-            (URL(url).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 10_000
-                readTimeout = 10_000
-                instanceFollowRedirects = true
-                doInput = true
+    private val remoteArtworkSlots = Semaphore(2)
+
+    fun getCachedArtworkUrl(url: String, maxDimPx: Int): Bitmap? = bitmapCache.get("$url#$maxDimPx")
+
+    suspend fun loadArtworkUrl(url: String, maxDimPx: Int = 1024, includePalette: Boolean = true): ArtworkData =
+        withContext(Dispatchers.IO) {
+            val key = "$url#$maxDimPx"
+            val bitmap = bitmapCache.get(key) ?: remoteArtworkSlots.withPermit {
+                bitmapCache.get(key) ?: artworkCandidates(url).firstNotNullOfOrNull { candidate ->
+                    currentCoroutineContext().ensureActive()
+                    downloadArtwork(candidate, maxDimPx)
+                }?.also { bitmapCache.put(key, it) }
             }
-        } catch (error: Throwable) {
-            if (error is CancellationException) throw error
-            Log.w(TAG, "Remote artwork download failed (${error.javaClass.simpleName})")
-            return@withContext ArtworkData(null, DefaultAmbient)
+            val color = if (bitmap != null && includePalette) {
+                Color(dominantColorCache.get(key) ?: extractDominantColor(bitmap).also { dominantColorCache.put(key, it) })
+            } else DefaultAmbient
+            ArtworkData(bitmap, color)
         }
-        var stage = "download"
+
+    private fun downloadArtwork(url: String, maxDimPx: Int): Bitmap? = try {
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 10_000
+            readTimeout = 10_000
+            instanceFollowRedirects = true
+        }
         try {
-            val status = connection.responseCode
-            if (status !in 200..299) {
-                Log.w(TAG, "Remote artwork download failed (HTTP $status)")
-                return@withContext ArtworkData(null, DefaultAmbient)
-            }
-            val contentLength = connection.contentLengthLong
-            if (contentLength > MAX_REMOTE_ARTWORK_BYTES) {
-                Log.w(TAG, "Remote artwork rejected: response too large")
-                return@withContext ArtworkData(null, DefaultAmbient)
-            }
-            val bytes = connection.inputStream.use { it.readArtworkBytesUpTo(MAX_REMOTE_ARTWORK_BYTES) }
-                ?: run {
-                    Log.w(TAG, "Remote artwork rejected: stream too large")
-                    return@withContext ArtworkData(null, DefaultAmbient)
-                }
-            stage = "decode"
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
-                Log.w(TAG, "Remote artwork decode failed (invalid bounds)")
-                return@withContext ArtworkData(null, DefaultAmbient)
-            }
-            var sample = 1
-            while (bounds.outWidth / sample > maxDimPx || bounds.outHeight / sample > maxDimPx) sample *= 2
-            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply {
-                inSampleSize = sample
-                inPreferredConfig = Bitmap.Config.ARGB_8888
-            }) ?: run {
-                Log.w(TAG, "Remote artwork decode failed (no bitmap)")
-                return@withContext ArtworkData(null, DefaultAmbient)
-            }
-            bitmapCache.put(key, bitmap)
-            ArtworkData(bitmap, Color(extractDominantColor(bitmap)))
-        } catch (error: Throwable) {
-            if (error is CancellationException) throw error
-            Log.w(TAG, "Remote artwork $stage failed (${error.javaClass.simpleName})")
-            ArtworkData(null, DefaultAmbient)
+            if (connection.responseCode !in 200..299 || connection.contentLengthLong > MAX_REMOTE_ARTWORK_BYTES) null
+            else connection.inputStream.use { it.readArtworkBytesUpTo(MAX_REMOTE_ARTWORK_BYTES) }
+                ?.let { decodeArtwork(it, maxDimPx, if (isMaxResArtwork(url)) 121 else 1) }
         } finally {
             connection.disconnect()
         }
+    } catch (error: Exception) {
+        if (error is CancellationException) throw error
+        Log.w(TAG, "Remote artwork candidate failed (${error.javaClass.simpleName})")
+        null
+    }
+
+    private fun decodeArtwork(bytes: ByteArray, maxDimPx: Int, minWidth: Int = 1): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth < minWidth || bounds.outHeight <= 0) return null
+        val target = maxDimPx.coerceIn(1, 1536)
+        val longest = maxOf(bounds.outWidth, bounds.outHeight)
+        var sample = 1
+        while (longest / sample / 2 >= target) sample *= 2
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }) ?: return null
+        val decodedLongest = maxOf(bitmap.width, bitmap.height)
+        if (decodedLongest <= target) return bitmap
+        val scale = target.toDouble() / decodedLongest
+        return Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1),
+            (bitmap.height * scale).toInt().coerceAtLeast(1), true).also { if (it !== bitmap) bitmap.recycle() }
     }
 
     suspend fun loadArtworkBytes(context: Context, uri: Uri): ByteArray? = withContext(Dispatchers.IO) {
@@ -303,20 +301,9 @@ object MetadataLoader {
         return try {
             retriever.setDataSource(context, uri)
             val bytes = retriever.embeddedPicture ?: return null
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-
-            var sample = 1
-            while (bounds.outWidth / sample > maxDimPx || bounds.outHeight / sample > maxDimPx) {
-                sample *= 2
-            }
-            val opts = BitmapFactory.Options().apply {
-                inSampleSize = sample
-                inPreferredConfig = Bitmap.Config.ARGB_8888
-            }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-        } catch (_: Throwable) {
+            decodeArtwork(bytes, maxDimPx)
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
             null
         } finally {
             try {

@@ -53,7 +53,25 @@ class PlaybackService : MediaSessionService() {
                 .setWakeMode(C.WAKE_MODE_LOCAL)
                 .build()
 
+            val history = ListeningHistory(this)
+            var recordedMediaId: String? = null
             player.addListener(object : Player.Listener {
+                override fun onEvents(player: Player, events: Player.Events) {
+                    if (!events.contains(Player.EVENT_IS_PLAYING_CHANGED) &&
+                        !events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) return
+                    val item = player.currentMediaItem
+                    if (recordedMediaId != item?.mediaId) recordedMediaId = null
+                    if (!player.isPlaying || item == null || recordedMediaId == item.mediaId) return
+                    val videoId = videoIdFor(item)?.takeIf(youtubeVideoId::matches) ?: return
+                    val metadata = item.mediaMetadata
+                    val title = metadata.title?.toString()?.takeIf { it.isNotBlank() } ?: return
+                    val duration = player.duration.takeIf { it > 0 }
+                        ?: metadata.extras?.getLong("track_duration_ms")?.takeIf { it > 0 } ?: return
+                    recordedMediaId = item.mediaId
+                    history.record(ListeningEntry("yt_$videoId", title, metadata.artist?.toString().orEmpty(),
+                        duration, metadata.extras?.getString("artwork_url"), videoId, 1, System.currentTimeMillis()))
+                }
+
                 override fun onPlayerError(error: PlaybackException) {
                     val item = player.currentMediaItem ?: return
                     val videoId = videoIdFor(item) ?: return
@@ -111,7 +129,7 @@ class PlaybackService : MediaSessionService() {
                 withTimeout(15_000L) { repository.resolveStream(videoId).getOrThrow() }
             }
         } catch (error: Throwable) {
-            if (error is IOException) throw error
+            if (error is IOException || error is kotlin.coroutines.cancellation.CancellationException) throw error
             throw IOException("Online stream resolve failed", error)
         }
         val scheme = Uri.parse(resolved.url).scheme?.lowercase()
