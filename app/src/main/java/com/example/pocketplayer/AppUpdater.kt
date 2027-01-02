@@ -437,12 +437,13 @@ internal object AppUpdaterMetadata {
         try {
             val releaseBody = fetchText(URL(latestReleaseUrl)) { !coroutineContext.isActive }
             stage = "Release metadata parsing"
-            val assets = JSONObject(releaseBody).optJSONArray("assets") ?: return@withContext Result.success(null)
-            val metadataUrl = assets.findAssetUrl("update.json") ?: return@withContext Result.success(null)
-            stage = "Update manifest request"
-            val manifestBody = fetchText(metadataUrl) { !coroutineContext.isActive }
-            stage = "Update manifest parsing/validation"
-            val manifest = parseManifest(manifestBody)
+            val metadataUrl = JSONObject(releaseBody).optJSONArray("assets")?.findAssetUrl("update.json")
+            val manifest = metadataUrl?.let { url ->
+                stage = "Update manifest request"
+                val manifestBody = fetchText(url) { !coroutineContext.isActive }
+                stage = "Update manifest parsing/validation"
+                parseManifest(manifestBody)
+            }
             cachedManifest = manifest
             checkedInProcess = true
             Result.success(manifest)

@@ -21,12 +21,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -60,6 +65,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
@@ -907,6 +913,9 @@ internal fun GlassStylePickerOverlay(
     visible: Boolean,
     selectedStyle: GlassStyle,
     bottomOffset: Dp,
+    checkingUpdate: Boolean,
+    updateStatus: String,
+    onAppUpdate: () -> Unit,
     onSelect: (GlassStyle) -> Unit,
     onScan: () -> Unit,
     onPick: () -> Unit,
@@ -942,6 +951,7 @@ internal fun GlassStylePickerOverlay(
                         indication = null,
                         onClick = {}
                     )
+                    .verticalScroll(rememberScrollState())
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -1077,6 +1087,31 @@ internal fun GlassStylePickerOverlay(
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 1
                 )
+
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.10f)))
+                val updateShape = RoundedCornerShape(14.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(updateShape)
+                        .background(Color.Black)
+                        .border(Dp.Hairline, Color.White.copy(alpha = 0.28f), updateShape)
+                        .clickable(enabled = !checkingUpdate, role = Role.Button, onClick = onAppUpdate)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("App Update", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                        Text(updateStatus, color = Color.White.copy(alpha = 0.70f), style = MaterialTheme.typography.labelSmall)
+                    }
+                    if (checkingUpdate) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+                    } else {
+                        Icon(PocketIcons.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    }
+                }
             }
         }
     }

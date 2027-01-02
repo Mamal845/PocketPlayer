@@ -570,6 +570,16 @@ private fun PocketApp(player: Player?) {
     fun showFeedback(msg: String) { toastMessage = msg }
     var playbackRevision by remember { mutableIntStateOf(0) }
     var updateManifest by remember { mutableStateOf<UpdateManifest?>(null) }
+    var availableManifest by remember { mutableStateOf<UpdateManifest?>(null) }
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var updateCheckStatus by remember { mutableStateOf<String?>(null) }
+    @Suppress("DEPRECATION")
+    val (installedVersion, installedVersionName) = remember(context) {
+        val info = context.packageManager.getPackageInfo(context.packageName, 0)
+        val code = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+        code to (info.versionName ?: code.toString())
+    }
+    val updateCheckLock = remember { Mutex() }
     var updateBusy by remember { mutableStateOf(false) }
     var updateCompletionCheck by remember { mutableIntStateOf(0) }
     var dismissedUpdateVersion by rememberSaveable { mutableLongStateOf(-1L) }
@@ -710,19 +720,46 @@ private fun PocketApp(player: Player?) {
         handleUpdateDownload(updateManager.currentDownloadId())
     }
 
-    LaunchedEffect(Unit) {
-        val manifest = AppUpdaterMetadata.fetchLatestUpdate().getOrElse { error ->
+    suspend fun checkAppUpdate(force: Boolean) = updateCheckLock.withLock<Unit> {
+        if (!force && (checkingUpdate || updateCheckStatus != null || availableManifest != null)) return@withLock
+        val result = AppUpdaterMetadata.fetchLatestUpdate(force = force)
+        if (!force && checkingUpdate) return@withLock
+        val manifest = result.getOrElse { error ->
             if (error is CancellationException) throw error
+            updateCheckStatus = "Update check failed · Tap to retry"
             showFeedback("Update check failed")
-            return@LaunchedEffect
+            return@withLock
         }
-        if (manifest != null) {
-            val installed = withContext(Dispatchers.IO) {
-                val info = context.packageManager.getPackageInfo(context.packageName, 0)
-                if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
-            }
-            if (manifest.versionCode > installed && (manifest.mandatory || manifest.versionCode > dismissedUpdateVersion)) {
-                updateManifest = manifest
+        if (manifest == null || manifest.versionCode <= installedVersion) {
+            updateCheckStatus = "Up to date · v$installedVersionName"
+            return@withLock
+        }
+        availableManifest = manifest
+        if (force || manifest.mandatory || manifest.versionCode > dismissedUpdateVersion) {
+            updateManifest = manifest
+            if (force) glassSheetOpen = false
+        }
+    }
+
+    LaunchedEffect(Unit) { checkAppUpdate(force = false) }
+
+    fun openAppUpdate() {
+        if (checkingUpdate) return
+        if (updateBusy) {
+            glassSheetOpen = false
+            return
+        }
+        availableManifest?.let { manifest ->
+            updateManifest = manifest
+            glassSheetOpen = false
+            return
+        }
+        checkingUpdate = true
+        scope.launch {
+            try {
+                checkAppUpdate(force = true)
+            } finally {
+                checkingUpdate = false
             }
         }
     }
@@ -1528,6 +1565,19 @@ private fun PocketApp(player: Player?) {
                 visible = glassSheetOpen && !fullPlayerOpen && !queueSheetOpen,
                 selectedStyle = glassStyle,
                 bottomOffset = glassControlsBottomOffset + 4.dp,
+                checkingUpdate = checkingUpdate,
+                updateStatus = when {
+                    updateBusy -> "Downloading update…"
+                    checkingUpdate -> "Checking for updates…"
+                    else -> availableManifest?.let { manifest ->
+                        val ready = remember(manifest, glassSheetOpen) {
+                            glassSheetOpen && updateManager.canReuseDownload(manifest)
+                        }
+                        val label = if (ready) "Ready to install" else "Update available"
+                        "$label · v${manifest.versionName}"
+                    } ?: updateCheckStatus ?: "v$installedVersionName (build $installedVersion)"
+                },
+                onAppUpdate = ::openAppUpdate,
                 onSelect = { nextStyle ->
                     glassStyle = nextStyle
                     saveGlassStyle(context, nextStyle)
