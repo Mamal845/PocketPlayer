@@ -46,6 +46,6 @@ class ApkUpdateValidationTest {
     fun onlyAcceptsDownloadIdPersistedForCurrentManifest() {
         assertTrue(UpdateApkValidation.matchesDownload(9L, 9L))
         assertFalse(UpdateApkValidation.matchesDownload(8L, 9L))
-        assertFalse(UpdateApkValidation.matchesDownload(DownloadManager.INVALID_ID, DownloadManager.INVALID_ID))
+        assertFalse(UpdateApkValidation.matchesDownload(INVALID_DOWNLOAD_ID, INVALID_DOWNLOAD_ID))
     }
 }

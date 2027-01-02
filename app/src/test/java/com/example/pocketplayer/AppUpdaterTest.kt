@@ -16,8 +16,10 @@ class AppUpdaterTest {
         assertEquals("1.1", manifest.versionName)
     }
 
-    @Test fun rejectsMalformedJson() = assertThrows(Exception::class.java) {
-        AppUpdaterMetadata.parseManifest("{")
+    @Test fun rejectsMalformedJson() {
+        assertThrows(Exception::class.java) {
+            AppUpdaterMetadata.parseManifest("{")
+        }
     }
 
     @Test fun rejectsInvalidValues() {
