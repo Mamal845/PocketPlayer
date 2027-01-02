@@ -1,25 +1,30 @@
 package com.example.pocketplayer
 
 import android.app.DownloadManager
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
 import android.os.Environment
 import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.security.MessageDigest
+import java.util.Locale
 import kotlin.coroutines.cancellation.CancellationException
 
 private const val TAG = "AppUpdater"
@@ -51,6 +56,36 @@ internal enum class DownloadState { RUNNING, SUCCESSFUL, FAILED, CANCELLED }
 
 internal const val INVALID_DOWNLOAD_ID = -1L
 internal const val DOWNLOAD_TIMEOUT_MS = 30L * 60L * 1000L
+
+private const val APK_BUFFER_BYTES = 64 * 1024
+private const val MIB = 1024.0 * 1024
+
+internal fun tempFileName(versionCode: Long) = ".${apkFileName(versionCode)}.download"
+internal fun apkFileName(versionCode: Long) = "pocketplayer-$versionCode.apk"
+
+internal data class UpdateProgress(
+    val bytes: Long,
+    val totalBytes: Long,
+    val bytesPerSecond: Long,
+    val verifying: Boolean = false
+) {
+    val fraction: Float get() = if (totalBytes > 0) (bytes.toDouble() / totalBytes).coerceIn(0.0, 1.0).toFloat() else 0f
+    val percent: Int get() = if (totalBytes > 0) (bytes.toDouble() / totalBytes * 100).toInt().coerceIn(0, 100) else 0
+}
+
+internal fun shouldEmitProgress(elapsedMs: Long, previousPercent: Int, percent: Int) =
+    elapsedMs >= 150 || previousPercent != percent
+
+internal fun formatProgressText(progress: UpdateProgress): String = buildString {
+    if (progress.totalBytes > 0) {
+        append(String.format(Locale.ROOT, "%d%% · %.1f / %.1f MiB", progress.percent, progress.bytes / MIB, progress.totalBytes / MIB))
+    } else {
+        append(String.format(Locale.ROOT, "%.1f MiB downloaded", progress.bytes / MIB))
+    }
+    if (progress.bytesPerSecond > 0) append(String.format(Locale.ROOT, " · %.1f MiB/s", progress.bytesPerSecond / MIB))
+}
+
+private fun MessageDigest.hexDigest() = digest().joinToString("") { "%02x".format(it) }
 
 internal object UpdateApkValidation {
     fun accepts(manifestVersion: Long, apkVersion: Long, expectedSize: Long, actualSize: Long, apkPackage: String, appPackage: String): Boolean =
@@ -84,45 +119,63 @@ internal object UpdateApkValidation {
 internal class AppUpdateManager(private val context: Context) {
     private val prefs = context.getSharedPreferences("app_update", Context.MODE_PRIVATE)
 
-    fun enqueue(manifest: UpdateManifest): Long {
-        require(manifest.versionCode > 0L && manifest.sizeBytes > 0L && manifest.sha256.matches(Regex("[0-9a-fA-F]{64}")))
+    fun enqueue(manifest: UpdateManifest, onProgress: (Long, UpdateProgress) -> Unit, isCancelled: () -> Boolean): Long = synchronized(transferLock) {
+        if (isCancelled()) throw CancellationException()
+        AppUpdaterMetadata.validateManifest(manifest.versionCode, manifest.versionName, manifest.apkUrl, manifest.sizeBytes, manifest.sha256, manifest.changelog)
         val downloadsDir = requireNotNull(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)) { "update storage unavailable" }.canonicalFile
-        if (downloadsDir.exists()) require(downloadsDir.isDirectory) { "update storage is not a directory" }
-        else require(downloadsDir.mkdirs()) { "cannot create update storage" }
-        val destination = File(downloadsDir, "pocketplayer-${manifest.versionCode}.apk").canonicalFile
-        require(destination.parentFile == downloadsDir) { "invalid update destination" }
-        val id = SystemClock.elapsedRealtime().takeIf { it != INVALID_DOWNLOAD_ID } ?: 1L
+        require(downloadsDir.isDirectory || downloadsDir.mkdirs()) { "cannot create update storage" }
+        val destination = File(downloadsDir, apkFileName(manifest.versionCode))
+        require(destination.canonicalFile == destination) { "invalid update destination" }
+        val temp = File(downloadsDir, tempFileName(manifest.versionCode))
+        val expectedHash = manifest.sha256.lowercase()
+        val startedAt = SystemClock.elapsedRealtime()
+        val id = maxOf(startedAt, currentDownloadId() + 1)
+        activeDownloadId = id
+        lastVerified = null
         prefs.edit()
             .putLong(KEY_DOWNLOAD_ID, id)
             .putLong(KEY_VERSION, manifest.versionCode)
             .putLong(KEY_SIZE, manifest.sizeBytes)
-            .putString(KEY_HASH, manifest.sha256.lowercase())
+            .putString(KEY_HASH, expectedHash)
             .putString(KEY_PACKAGE, context.packageName)
             .putString(KEY_STATUS, STATUS_RUNNING)
-            .putLong(KEY_STARTED, SystemClock.elapsedRealtime())
             .apply()
-        val temp = File(downloadsDir, ".pocketplayer-$manifest.versionCode.apk.download")
         var stage = "APK download"
         try {
-            AppUpdaterMetadata.downloadApk(manifest.apkUrl, temp, manifest.sizeBytes)
+            Files.deleteIfExists(temp.toPath())
+            val hash = AppUpdaterMetadata.downloadApk(manifest.apkUrl, temp, manifest.sizeBytes, startedAt, { onProgress(id, it) }, isCancelled)
+            stage = "APK verification"
+            onProgress(id, UpdateProgress(manifest.sizeBytes, manifest.sizeBytes, 0, verifying = true))
+            val verificationStart = SystemClock.elapsedRealtime()
+            require(temp.length() == manifest.sizeBytes) { "APK size is invalid" }
+            require(UpdateApkValidation.checksumMatches(expectedHash, hash)) { "APK checksum is invalid" }
+            Log.i(TAG, "Streaming checksum verified in ${SystemClock.elapsedRealtime() - verificationStart} ms")
+            if (isCancelled()) throw CancellationException()
             stage = "APK finalization"
-            require(temp.renameTo(destination)) { "cannot finalize update download" }
+            val finalizationStart = SystemClock.elapsedRealtime()
+            Files.move(temp.toPath(), destination.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
+            lastVerified = VerifiedApk(id, manifest.versionCode, manifest.sizeBytes, expectedHash, destination.lastModified())
             prefs.edit().putString(KEY_STATUS, STATUS_SUCCESSFUL).apply()
+            Log.i(TAG, "APK finalized in ${SystemClock.elapsedRealtime() - finalizationStart} ms")
         } catch (error: Exception) {
-            temp.delete()
             if (error is CancellationException) {
                 prefs.edit().putString(KEY_STATUS, STATUS_CANCELLED).apply()
                 throw error
             }
             Log.w(TAG, "$stage failed (${error.javaClass.simpleName})")
-            prefs.edit().putString(KEY_STATUS, STATUS_FAILED).apply()
+            prefs.edit().putString(KEY_STATUS, if (error is SocketTimeoutException) STATUS_TIMEOUT else STATUS_FAILED).apply()
+        } finally {
+            activeDownloadId = INVALID_DOWNLOAD_ID
+            if (!temp.delete() && Files.exists(temp.toPath())) Log.w(TAG, "Could not remove temporary APK")
         }
-        context.sendBroadcast(Intent(DownloadManager.ACTION_DOWNLOAD_COMPLETE).putExtra(DownloadManager.EXTRA_DOWNLOAD_ID, id))
-        return id
+        context.sendBroadcast(Intent(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
+            .setPackage(context.packageName).putExtra(DownloadManager.EXTRA_DOWNLOAD_ID, id))
+        id
     }
 
-    fun handleDownload(id: Long): UpdateDownloadResult {
-        val storedId = prefs.getLong(KEY_DOWNLOAD_ID, INVALID_DOWNLOAD_ID)
+    fun handleDownload(id: Long, onVerifying: () -> Unit): UpdateDownloadResult {
+        val active = activeDownloadId == id
+        val storedId = currentDownloadId()
         val expectedVersion = prefs.getLong(KEY_VERSION, -1L)
         val expectedSize = prefs.getLong(KEY_SIZE, -1L)
         val expectedHash = prefs.getString(KEY_HASH, null) ?: return UpdateDownloadResult.NOT_FOUND
@@ -132,21 +185,23 @@ internal class AppUpdateManager(private val context: Context) {
             STATUS_RUNNING -> DownloadState.RUNNING
             STATUS_SUCCESSFUL -> DownloadState.SUCCESSFUL
             STATUS_FAILED -> DownloadState.FAILED
-            else -> return UpdateDownloadResult.CANCELLED
+            STATUS_TIMEOUT -> return UpdateDownloadResult.TIMEOUT
+            else -> DownloadState.CANCELLED
         }
-        val timedOut = status == DownloadState.RUNNING && SystemClock.elapsedRealtime() - prefs.getLong(KEY_STARTED, SystemClock.elapsedRealtime()) >= DOWNLOAD_TIMEOUT_MS
-        when (UpdateApkValidation.result(status, timedOut)) {
-            UpdateDownloadResult.PENDING -> return UpdateDownloadResult.PENDING
-            UpdateDownloadResult.TIMEOUT -> { prefs.edit().putString(KEY_STATUS, STATUS_CANCELLED).apply(); return UpdateDownloadResult.TIMEOUT }
-            UpdateDownloadResult.FAILED -> return UpdateDownloadResult.FAILED
-            UpdateDownloadResult.CANCELLED -> return UpdateDownloadResult.CANCELLED
-            else -> Unit
+        when (status) {
+            DownloadState.RUNNING -> return if (active || activeDownloadId == id) UpdateDownloadResult.PENDING else UpdateDownloadResult.CANCELLED
+            DownloadState.FAILED -> return UpdateDownloadResult.FAILED
+            DownloadState.CANCELLED -> return UpdateDownloadResult.CANCELLED
+            DownloadState.SUCCESSFUL -> Unit
         }
-        val downloadsDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)?.canonicalFile ?: return UpdateDownloadResult.NOT_FOUND
-        val destination = File(downloadsDir, "pocketplayer-$expectedVersion.apk").canonicalFile
-        val file = destination.takeIf { it.parentFile == downloadsDir && it.isFile } ?: return UpdateDownloadResult.NOT_FOUND
+        onVerifying()
+        val startedAt = SystemClock.elapsedRealtime()
+        val file = updateFile() ?: return UpdateDownloadResult.NOT_FOUND
         if (expectedSize <= 0L || file.length() != expectedSize) return UpdateDownloadResult.INVALID_SIZE
-        if (!UpdateApkValidation.checksumMatches(expectedHash, sha256(file))) return UpdateDownloadResult.INVALID_CHECKSUM
+        val candidate = VerifiedApk(id, expectedVersion, expectedSize, expectedHash, file.lastModified())
+        val cached = candidate == lastVerified
+        if (!cached && !UpdateApkValidation.checksumMatches(expectedHash, sha256(file))) return UpdateDownloadResult.INVALID_CHECKSUM
+        if (file.length() != expectedSize || file.lastModified() != candidate.lastModified) return UpdateDownloadResult.INVALID_CHECKSUM
         val packageInfo = context.packageManager.getPackageArchiveInfo(file.path, 0) ?: return UpdateDownloadResult.INVALID_PACKAGE
         if (packageInfo.packageName != expectedPackage || expectedPackage != context.packageName) return UpdateDownloadResult.INVALID_PACKAGE
         val downloadedVersion = if (android.os.Build.VERSION.SDK_INT >= 28) packageInfo.longVersionCode else packageInfo.versionCode.toLong()
@@ -154,75 +209,78 @@ internal class AppUpdateManager(private val context: Context) {
         val installed = context.packageManager.getPackageInfo(context.packageName, 0)
         val installedVersion = if (android.os.Build.VERSION.SDK_INT >= 28) installed.longVersionCode else installed.versionCode.toLong()
         if (downloadedVersion <= installedVersion) return UpdateDownloadResult.INVALID_VERSION
+        lastVerified = candidate
+        Log.i(TAG, "APK verified in ${SystemClock.elapsedRealtime() - startedAt} ms (cached checksum=$cached)")
         return UpdateDownloadResult.SUCCESS
     }
 
-    fun install(file: File): Boolean {
-        require(file.isFile && file.canonicalPath.startsWith(
-            requireNotNull(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)).canonicalPath + File.separator
-        )) { "update file is outside app update storage" }
-        if (android.os.Build.VERSION.SDK_INT >= 26 && !context.packageManager.canRequestPackageInstalls()) {
-            return try {
-                context.startActivity(
-                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
-                false
-            } catch (_: ActivityNotFoundException) {
-                false
-            }
-        }
-        return try {
-            val uri = androidx.core.content.FileProvider.getUriForFile(
-                context, "${context.packageName}.fileprovider", file
-            )
-            context.startActivity(
-                Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-            true
-        } catch (_: ActivityNotFoundException) {
-            false
-        }
+    fun canInstall(): Boolean = context.packageManager.canRequestPackageInstalls()
+
+    fun installerIntent(id: Long): Intent {
+        val verified = checkNotNull(lastVerified?.takeIf { it.id == id && currentDownloadId() == id })
+        val file = checkNotNull(updateFile())
+        check(file.length() == verified.size && file.lastModified() == verified.lastModified)
+        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        return Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
     }
+
+    fun installPermissionIntent(): Intent =
+        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
     fun currentDownloadId(): Long = prefs.getLong(KEY_DOWNLOAD_ID, INVALID_DOWNLOAD_ID)
 
-    fun updateFile(): File? = prefs.getLong(KEY_VERSION, -1L).takeIf { it > 0L }?.let { version ->
-        context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)?.let { File(it, "pocketplayer-$version.apk") }
+    fun canReuseDownload(manifest: UpdateManifest): Boolean =
+        prefs.getString(KEY_STATUS, null) == STATUS_SUCCESSFUL &&
+            prefs.getLong(KEY_VERSION, -1L) == manifest.versionCode &&
+            prefs.getLong(KEY_SIZE, -1L) == manifest.sizeBytes &&
+            prefs.getString(KEY_HASH, null).equals(manifest.sha256, ignoreCase = true)
+
+    private fun updateFile(): File? {
+        val version = prefs.getLong(KEY_VERSION, -1L)
+        if (version <= 0L) return null
+        val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)?.canonicalFile ?: return null
+        val file = File(dir, apkFileName(version))
+        return file.takeIf { it.canonicalFile == it && it.isFile }
     }
 
     fun clearDownload(id: Long) {
-        if (prefs.getLong(KEY_DOWNLOAD_ID, INVALID_DOWNLOAD_ID) != id) return
-        prefs.edit().remove(KEY_DOWNLOAD_ID).remove(KEY_VERSION).remove(KEY_SIZE).remove(KEY_HASH).remove(KEY_PACKAGE).remove(KEY_STARTED).apply()
+        if (currentDownloadId() != id) return
+        if (lastVerified?.id == id) lastVerified = null
+        prefs.edit().clear().apply()
     }
 
     private fun sha256(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().use { input ->
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            val buffer = ByteArray(APK_BUFFER_BYTES)
             while (true) {
                 val count = input.read(buffer)
                 if (count < 0) break
                 digest.update(buffer, 0, count)
             }
         }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        return digest.hexDigest()
     }
 
+    private data class VerifiedApk(val id: Long, val version: Long, val size: Long, val hash: String, val lastModified: Long)
+
     private companion object {
+        val transferLock = Any()
+        @Volatile var activeDownloadId = INVALID_DOWNLOAD_ID
+        @Volatile var lastVerified: VerifiedApk? = null
         const val KEY_DOWNLOAD_ID = "download_id"
         const val KEY_VERSION = "version_code"
         const val KEY_SIZE = "size_bytes"
         const val KEY_HASH = "sha256"
         const val KEY_PACKAGE = "package_name"
-        const val KEY_STARTED = "started_at"
         const val KEY_STATUS = "status"
         const val STATUS_RUNNING = "running"
         const val STATUS_SUCCESSFUL = "successful"
         const val STATUS_FAILED = "failed"
         const val STATUS_CANCELLED = "cancelled"
-        const val DOWNLOAD_TIMEOUT_MS = 30L * 60L * 1000L
+        const val STATUS_TIMEOUT = "timeout"
     }
 }
 
@@ -231,7 +289,6 @@ internal object AppUpdaterMetadata {
     private const val maxRedirects = 5
     private const val timeoutMs = 10_000
     private const val maxMetadataBytes = 64 * 1024
-    internal const val INVALID_DOWNLOAD_ID = -1L
     internal const val MAX_APK_SIZE_BYTES = 200L * 1024 * 1024
     private val allowedHosts = setOf(
         "api.github.com",
@@ -239,10 +296,12 @@ internal object AppUpdaterMetadata {
         "objects.githubusercontent.com",
         "release-assets.githubusercontent.com"
     )
-    private var checkedInProcess = false
+    @Volatile private var checkedInProcess = false
+    @Volatile private var cachedManifest: UpdateManifest? = null
 
     internal fun resetForTests() {
         checkedInProcess = false
+        cachedManifest = null
     }
 
     internal fun parseManifest(raw: String): UpdateManifest {
@@ -283,23 +342,26 @@ internal object AppUpdaterMetadata {
         return url
     }
 
-    internal fun downloadApk(initialUrl: URL, destination: File, expectedSize: Long) {
+    internal fun downloadApk(
+        initialUrl: URL,
+        destination: File,
+        expectedSize: Long,
+        startedAt: Long,
+        onProgress: (UpdateProgress) -> Unit,
+        isCancelled: () -> Boolean
+    ): String {
         var url = validateRedirect(initialUrl)
-        val deadline = SystemClock.elapsedRealtime() + DOWNLOAD_TIMEOUT_MS
+        val deadline = startedAt + DOWNLOAD_TIMEOUT_MS
         repeat(maxRedirects + 1) { attempt ->
-            val remainingTimeout = UpdateApkValidation.remainingTimeoutMs(
-                startedAt = deadline - DOWNLOAD_TIMEOUT_MS,
-                now = SystemClock.elapsedRealtime(),
-                timeoutMs = DOWNLOAD_TIMEOUT_MS
-            )
-            if (remainingTimeout == 0L) error("APK download timed out")
+            if (isCancelled()) throw CancellationException()
             val connection = (url.openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
-                connectTimeout = minOf(timeoutMs.toLong(), remainingTimeout).toInt()
-                readTimeout = minOf(timeoutMs.toLong(), remainingTimeout).toInt()
-                requestMethod = "GET"
+                connectTimeout = boundedTimeout(deadline, 15_000)
+                readTimeout = boundedTimeout(deadline, 25_000)
+                setRequestProperty("Accept-Encoding", "identity")
                 setRequestProperty("User-Agent", "PocketPlayer-Updater")
             }
+            var stage = "response headers"
             try {
                 val response = connection.responseCode
                 if (response in 300..399) {
@@ -311,22 +373,51 @@ internal object AppUpdaterMetadata {
                 require(response in 200..299) { "APK request failed: HTTP $response" }
                 val contentLength = connection.getHeaderFieldLong("Content-Length", -1L)
                 require(contentLength < 0L || contentLength == expectedSize) { "APK size is invalid" }
-                FileOutputStream(destination).use { output ->
-                    connection.inputStream.use { input ->
-                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                        var total = 0L
+                val digest = MessageDigest.getInstance("SHA-256")
+                var total = 0L
+                var firstByteAt = 0L
+                var lastEmitAt = 0L
+                var lastPercent = -1
+                stage = "APK body"
+                connection.inputStream.use { input ->
+                    BufferedOutputStream(FileOutputStream(destination), APK_BUFFER_BYTES).use { output ->
+                        val buffer = ByteArray(APK_BUFFER_BYTES)
+                        // ponytail: cancellation is cooperative; a blocked read can still wait for its socket timeout.
                         while (true) {
-                            if (SystemClock.elapsedRealtime() >= deadline) error("APK download timed out")
+                            if (isCancelled()) throw CancellationException()
+                            boundedTimeout(deadline, 25_000)
                             val count = input.read(buffer)
+                            val now = SystemClock.elapsedRealtime()
+                            if (now >= deadline) throw SocketTimeoutException("APK deadline exceeded")
                             if (count < 0) break
+                            if (count == 0) continue
+                            if (total == 0L) {
+                                firstByteAt = now
+                                Log.i(TAG, "APK first byte in ${now - startedAt} ms")
+                            }
                             total += count
                             require(total <= expectedSize) { "APK is too large" }
                             output.write(buffer, 0, count)
+                            digest.update(buffer, 0, count)
+                            val percent = (total * 100 / expectedSize).toInt()
+                            if (shouldEmitProgress(now - lastEmitAt, lastPercent, percent)) {
+                                val speed = if (now > firstByteAt) total * 1000 / (now - firstByteAt) else 0L
+                                onProgress(UpdateProgress(total, expectedSize, speed))
+                                lastEmitAt = now
+                                lastPercent = percent
+                            }
                         }
                         require(total == expectedSize) { "APK size is invalid" }
                     }
                 }
-                return
+                boundedTimeout(deadline, 25_000)
+                val elapsed = (SystemClock.elapsedRealtime() - firstByteAt).coerceAtLeast(1)
+                Log.i(TAG, "APK transferred in $elapsed ms (${total * 1000 / elapsed} B/s average)")
+                return digest.hexDigest()
+            } catch (error: SocketTimeoutException) {
+                if (isCancelled()) throw CancellationException()
+                Log.w(TAG, "APK socket timeout or deadline during $stage (${SystemClock.elapsedRealtime() - startedAt} ms)")
+                throw error
             } finally {
                 connection.disconnect()
             }
@@ -334,18 +425,25 @@ internal object AppUpdaterMetadata {
         error("redirect loop")
     }
 
+    private fun boundedTimeout(deadline: Long, capMs: Int): Int {
+        val remaining = deadline - SystemClock.elapsedRealtime()
+        if (remaining <= 0) throw SocketTimeoutException("Update request deadline exceeded")
+        return minOf(capMs.toLong(), remaining).toInt()
+    }
+
     internal suspend fun fetchLatestUpdate(force: Boolean = false): Result<UpdateManifest?> = withContext(Dispatchers.IO) {
-        if (!force && checkedInProcess) return@withContext Result.success(null)
+        if (!force && checkedInProcess) return@withContext Result.success(cachedManifest)
         var stage = "Latest release request"
         try {
-            val releaseBody = fetchText(URL(latestReleaseUrl))
+            val releaseBody = fetchText(URL(latestReleaseUrl)) { !coroutineContext.isActive }
             stage = "Release metadata parsing"
             val assets = JSONObject(releaseBody).optJSONArray("assets") ?: return@withContext Result.success(null)
             val metadataUrl = assets.findAssetUrl("update.json") ?: return@withContext Result.success(null)
             stage = "Update manifest request"
-            val manifestBody = fetchText(metadataUrl)
+            val manifestBody = fetchText(metadataUrl) { !coroutineContext.isActive }
             stage = "Update manifest parsing/validation"
             val manifest = parseManifest(manifestBody)
+            cachedManifest = manifest
             checkedInProcess = true
             Result.success(manifest)
         } catch (error: Exception) {
@@ -365,14 +463,16 @@ internal object AppUpdaterMetadata {
         return null
     }
 
-    private fun fetchText(initialUrl: URL): String {
+    private fun fetchText(initialUrl: URL, isCancelled: () -> Boolean): String {
         var url = validateRedirect(initialUrl)
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
         repeat(maxRedirects + 1) { attempt ->
+            if (isCancelled()) throw CancellationException()
             val connection = (url.openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
-                connectTimeout = timeoutMs
-                readTimeout = timeoutMs
-                requestMethod = "GET"
+                connectTimeout = boundedTimeout(deadline, timeoutMs)
+                readTimeout = boundedTimeout(deadline, timeoutMs)
+                setRequestProperty("Accept-Encoding", "identity")
                 setRequestProperty("Accept", "application/vnd.github+json")
                 setRequestProperty("User-Agent", "PocketPlayer-Updater")
             }
@@ -392,7 +492,10 @@ internal object AppUpdaterMetadata {
                     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                     var total = 0
                     while (true) {
+                        if (isCancelled()) throw CancellationException()
+                        boundedTimeout(deadline, timeoutMs)
                         val count = input.read(buffer)
+                        boundedTimeout(deadline, timeoutMs)
                         if (count < 0) break
                         total += count
                         require(total <= maxMetadataBytes) { "update metadata is too large" }

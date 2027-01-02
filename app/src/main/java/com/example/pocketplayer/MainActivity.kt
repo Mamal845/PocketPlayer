@@ -90,7 +90,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -108,6 +108,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -117,6 +118,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -184,7 +186,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.cancellation.CancellationException
 import java.util.Locale
@@ -473,6 +480,7 @@ class MainActivity : ComponentActivity() {
 private fun UpdateDialog(
     manifest: UpdateManifest,
     busy: Boolean,
+    progress: StateFlow<UpdateProgress?>,
     onUpdate: () -> Unit,
     onLater: () -> Unit
 ) {
@@ -482,10 +490,23 @@ private fun UpdateDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(manifest.changelog.ifBlank { "A new version is available." })
-                if (busy) CircularProgressIndicator()
+                if (busy) {
+                    val state = progress.collectAsState()
+                    val current = state.value
+                    Text(when {
+                        current == null -> "Connecting…"
+                        current.verifying -> "Verifying APK…"
+                        else -> formatProgressText(current)
+                    })
+                    if (current != null && !current.verifying && current.totalBytes > 0) {
+                        LinearProgressIndicator(progress = { state.value?.fraction ?: 0f }, modifier = Modifier.fillMaxWidth())
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                }
             }
         },
-        confirmButton = { Button(onClick = onUpdate, enabled = !busy) { Text(if (busy) "Downloading…" else "Update") } },
+        confirmButton = { Button(onClick = onUpdate, enabled = !busy) { Text("Update") } },
         dismissButton = if (manifest.mandatory) null else ({ TextButton(onClick = onLater, enabled = !busy) { Text("Later") } })
     )
 }
@@ -550,10 +571,18 @@ private fun PocketApp(player: Player?) {
     var playbackRevision by remember { mutableIntStateOf(0) }
     var updateManifest by remember { mutableStateOf<UpdateManifest?>(null) }
     var updateBusy by remember { mutableStateOf(false) }
-    var updateDownloadId by remember { mutableLongStateOf(INVALID_DOWNLOAD_ID) }
     var updateCompletionCheck by remember { mutableIntStateOf(0) }
-    var handledUpdateId by remember { mutableLongStateOf(INVALID_DOWNLOAD_ID) }
-    val updateManager = remember { AppUpdateManager(context) }
+    var dismissedUpdateVersion by rememberSaveable { mutableLongStateOf(-1L) }
+    var handledUpdateId by rememberSaveable { mutableLongStateOf(INVALID_DOWNLOAD_ID) }
+    var permissionPromptedId by rememberSaveable { mutableLongStateOf(INVALID_DOWNLOAD_ID) }
+    val updateProgress = remember { MutableStateFlow<UpdateProgress?>(null) }
+    val updateLock = remember { Mutex() }
+    val updateManager = remember(context) { AppUpdateManager(context) }
+
+    fun endUpdate() {
+        updateBusy = false
+        updateProgress.value = null
+    }
 
     var playlists by remember { mutableStateOf(loadPlaylists(context)) }
     var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
@@ -594,34 +623,62 @@ private fun PocketApp(player: Player?) {
     }
 
     fun handleUpdateDownload(id: Long) {
-        if (id == INVALID_DOWNLOAD_ID || id == handledUpdateId) return
+        if (!UpdateApkValidation.matchesDownload(id, updateManager.currentDownloadId())) return
         scope.launch {
-            val result = try {
-                withContext(Dispatchers.IO) { updateManager.handleDownload(id) }
-            } catch (error: Exception) {
-                if (error is CancellationException) throw error
-                Log.w("AppUpdater", "APK validation failed (${error.javaClass.simpleName})")
-                UpdateDownloadResult.FAILED
-            }
-            when (result) {
-                UpdateDownloadResult.SUCCESS -> {
-                    val file = updateManager.updateFile()
-                    if (file != null && updateManager.install(file)) {
-                        handledUpdateId = id
-                        updateBusy = false
-                        updateManifest = null
-                    } else {
-                        handledUpdateId = INVALID_DOWNLOAD_ID
-                        updateBusy = false
-                        showFeedback("Cannot open installer; check install permission in Settings")
+            updateLock.withLock {
+                if (id == handledUpdateId || !UpdateApkValidation.matchesDownload(id, updateManager.currentDownloadId())) return@withLock
+                val result = try {
+                    withContext(Dispatchers.IO) {
+                        updateManager.handleDownload(id) {
+                            if (UpdateApkValidation.matchesDownload(id, updateManager.currentDownloadId())) {
+                                updateProgress.value = UpdateProgress(0L, 0L, 0L, verifying = true)
+                            }
+                        }
                     }
+                } catch (error: Exception) {
+                    if (error is CancellationException) throw error
+                    Log.w("AppUpdater", "APK validation failed (${error.javaClass.simpleName})")
+                    UpdateDownloadResult.FAILED
                 }
-                UpdateDownloadResult.PENDING -> Unit
-                else -> {
-                    if (result != UpdateDownloadResult.CANCELLED) Log.w("AppUpdater", "APK download/validation result: $result")
-                    handledUpdateId = id
-                    updateBusy = false
-                    showFeedback("Update download failed")
+                if (!UpdateApkValidation.matchesDownload(id, updateManager.currentDownloadId())) return@withLock
+                when (result) {
+                    UpdateDownloadResult.SUCCESS -> {
+                        if (!updateManager.canInstall()) {
+                            endUpdate()
+                            if (permissionPromptedId != id) {
+                                permissionPromptedId = id
+                                runCatching { context.startActivity(updateManager.installPermissionIntent()) }
+                                    .onFailure { error -> Log.w("AppUpdater", "Install permission settings failed (${error.javaClass.simpleName})") }
+                            }
+                            showFeedback("Allow PocketPlayer to install updates, then tap Update again")
+                            return@withLock
+                        }
+                        try {
+                            val intent = withContext(Dispatchers.IO) { updateManager.installerIntent(id) }
+                            if (!UpdateApkValidation.matchesDownload(id, updateManager.currentDownloadId())) return@withLock
+                            val launchStartedAt = android.os.SystemClock.elapsedRealtime()
+                            context.startActivity(intent)
+                            Log.i("AppUpdater", "Installer launched in ${android.os.SystemClock.elapsedRealtime() - launchStartedAt} ms")
+                            handledUpdateId = id
+                            endUpdate()
+                            updateManifest = null
+                        } catch (error: Exception) {
+                            if (error is CancellationException) throw error
+                            if (!UpdateApkValidation.matchesDownload(id, updateManager.currentDownloadId())) return@withLock
+                            Log.w("AppUpdater", "Installer launch failed (${error.javaClass.simpleName})")
+                            handledUpdateId = INVALID_DOWNLOAD_ID
+                            endUpdate()
+                            showFeedback("Cannot open installer; tap Update to retry")
+                        }
+                    }
+                    UpdateDownloadResult.PENDING -> Unit
+                    else -> {
+                        if (result != UpdateDownloadResult.CANCELLED) Log.w("AppUpdater", "APK download/validation result: $result")
+                        updateManager.clearDownload(id)
+                        handledUpdateId = id
+                        endUpdate()
+                        showFeedback("Update download failed")
+                    }
                 }
             }
         }
@@ -631,7 +688,7 @@ private fun PocketApp(player: Player?) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(receiverContext: Context, intent: Intent) {
                 val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, INVALID_DOWNLOAD_ID)
-                if (id == updateManager.currentDownloadId()) handleUpdateDownload(id)
+                if (UpdateApkValidation.matchesDownload(id, updateManager.currentDownloadId())) handleUpdateDownload(id)
             }
         }
         val filter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
@@ -654,7 +711,6 @@ private fun PocketApp(player: Player?) {
     }
 
     LaunchedEffect(Unit) {
-        updateDownloadId = updateManager.currentDownloadId()
         val manifest = AppUpdaterMetadata.fetchLatestUpdate().getOrElse { error ->
             if (error is CancellationException) throw error
             showFeedback("Update check failed")
@@ -665,7 +721,9 @@ private fun PocketApp(player: Player?) {
                 val info = context.packageManager.getPackageInfo(context.packageName, 0)
                 if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
             }
-            if (manifest.versionCode > installed) updateManifest = manifest
+            if (manifest.versionCode > installed && (manifest.mandatory || manifest.versionCode > dismissedUpdateVersion)) {
+                updateManifest = manifest
+            }
         }
     }
 
@@ -1613,19 +1671,45 @@ private fun PocketApp(player: Player?) {
                 UpdateDialog(
                     manifest = manifest,
                     busy = updateBusy,
+                    progress = updateProgress,
                     onUpdate = {
+                        if (updateBusy) return@UpdateDialog
                         updateBusy = true
+                        updateProgress.value = null
+                        val previousId = updateManager.currentDownloadId()
                         scope.launch {
                             try {
-                                updateDownloadId = withContext(Dispatchers.IO) { updateManager.enqueue(manifest) }
+                                val id = withContext(Dispatchers.IO) {
+                                    if (updateManager.canReuseDownload(manifest)) {
+                                        previousId
+                                    } else {
+                                        updateManager.enqueue(
+                                            manifest,
+                                            onProgress = { id, progress ->
+                                                if (UpdateApkValidation.matchesDownload(id, updateManager.currentDownloadId())) {
+                                                    updateProgress.value = progress
+                                                }
+                                            },
+                                            isCancelled = { !isActive }
+                                        )
+                                    }
+                                }
+                                handleUpdateDownload(id)
                             } catch (error: Exception) {
-                                updateBusy = false
                                 if (error is CancellationException) throw error
+                                if (previousId != updateManager.currentDownloadId()) return@launch
+                                endUpdate()
                                 showFeedback("Update download failed")
                             }
                         }
                     },
-                    onLater = { updateManifest = null }
+                    onLater = {
+                        if (!manifest.mandatory && updateManifest?.versionCode == manifest.versionCode) {
+                            dismissedUpdateVersion = manifest.versionCode
+                            updateManifest = null
+                            endUpdate()
+                        }
+                    }
                 )
             }
 

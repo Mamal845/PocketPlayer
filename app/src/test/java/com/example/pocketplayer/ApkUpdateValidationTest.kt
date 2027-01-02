@@ -9,6 +9,30 @@ import java.io.File
 
 class ApkUpdateValidationTest {
     @Test
+    fun tempFileNameUsesVersionCode() {
+        assertEquals(".pocketplayer-42.apk.download", tempFileName(42L))
+    }
+
+    @Test
+    fun apkFileNameUsesVersionCode() {
+        assertEquals("pocketplayer-42.apk", apkFileName(42L))
+    }
+
+    @Test
+    fun progressEmitsAtIntervalOrPercentageChange() {
+        assertFalse(shouldEmitProgress(149L, 12, 12))
+        assertTrue(shouldEmitProgress(150L, 12, 12))
+        assertTrue(shouldEmitProgress(1L, 12, 13))
+    }
+
+    @Test
+    fun progressTextShowsBytesAndSpeedWhenAvailable() {
+        val mib = 1024L * 1024
+        assertEquals("25% · 1.0 / 4.0 MiB · 2.0 MiB/s", formatProgressText(UpdateProgress(mib, 4 * mib, 2 * mib)))
+        assertEquals("1.0 MiB downloaded", formatProgressText(UpdateProgress(mib, 0L, 0L)))
+    }
+
+    @Test
     fun acceptsOnlyManifestVersionWithMatchingPackageAndSize() {
         assertTrue(UpdateApkValidation.accepts(42L, 42L, 42L, 42L, "com.example.pocketplayer", "com.example.pocketplayer"))
         assertFalse(UpdateApkValidation.accepts(43L, 42L, 42L, 42L, "com.example.pocketplayer", "com.example.pocketplayer"))
